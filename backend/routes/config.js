@@ -19,6 +19,19 @@ router.post('/backup-agora', async (req, res) => {
   }
 });
 
+// ── GET /api/config/_service-account-email ─────────
+// TEMPORÁRIO (2026-12-01): só pra descobrir o e-mail da service account e
+// compartilhar as pastas do Drive com ele — nunca expõe a private_key.
+// Remover depois de usado.
+router.get('/_service-account-email', async (req, res) => {
+  try {
+    const j = JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '{}');
+    res.json({ client_email: j.client_email || null });
+  } catch (e) {
+    res.status(500).json({ erro: e.message });
+  }
+});
+
 // ── GET /api/config ───────────────────────────────
 // Retorna todas as configurações do sistema como objeto chave:valor
 router.get('/', async (req, res) => {
