@@ -1,9 +1,24 @@
 const mockQuery = jest.fn();
 jest.mock('../db', () => ({ query: (...args) => mockQuery(...args) }));
 
+const mockListarArquivos = jest.fn();
+const mockBaixarArquivo = jest.fn();
+jest.mock('../lib/googleDrive', () => ({
+  ativo: () => true,
+  listarArquivos: (...args) => mockListarArquivos(...args),
+  baixarArquivo: (...args) => mockBaixarArquivo(...args),
+}));
+
+const mockExtrairDados = jest.fn();
+jest.mock('../lib/ocrDocumento', () => ({
+  extrairDadosDocumento: (...args) => mockExtrairDados(...args),
+  composerEndereco: jest.requireActual('../lib/ocrDocumento').composerEndereco,
+}));
+
 const {
   decidirDadosPrincipais,
   aplicarContratoNoCliente,
+  processarPastaCliente,
 } = require('../lib/cadastroAutomaticoDrive');
 
 function extracao(dados) { return { arquivo: 'teste.jpg', dados }; }
@@ -55,6 +70,52 @@ describe('decidirDadosPrincipais', () => {
     const r = decidirDadosPrincipais(extracoes);
     expect(r.doContrato).toBeDefined();
     expect(r.doContrato.dados.valor_total).toBe(2500);
+  });
+});
+
+describe('processarPastaCliente — aviso de possível duplicata por nome', () => {
+  // Achado em produção em 2026-12-01: duas duplicatas reais criadas porque o
+  // OCR errou 1-2 dígitos do CPF/RNM, então o match exato não pegou mesmo
+  // sendo a mesma pessoa com nome idêntico. Esse aviso NUNCA bloqueia nem
+  // mescla sozinho (duas pessoas diferentes podem ter o mesmo nome de
+  // verdade — caso real já existente no sistema), só marca pra conferência.
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockListarArquivos.mockReset();
+    mockBaixarArquivo.mockReset();
+    mockExtrairDados.mockReset();
+  });
+
+  test('marca possivel_duplicata quando já existe cliente ativo com o mesmo nome, mas AINDA ASSIM cria/atualiza normalmente', async () => {
+    mockListarArquivos.mockResolvedValue([{ id: 'f1', name: 'RNM.pdf', mimeType: 'application/pdf' }]);
+    mockBaixarArquivo.mockResolvedValue(Buffer.from('%PDF-fake'));
+    mockExtrairDados.mockResolvedValue({ tipo_doc: 'rnm', nome: 'JOAO DA SILVA', numero_doc: 'G999999-X', cpf: '333.333.333-33' });
+
+    mockQuery
+      .mockResolvedValueOnce([[]])                                     // buscarClienteExistente — nenhum por cpf/rnm/pasta
+      .mockResolvedValueOnce([[{ id: 999, nome: 'JOAO DA SILVA' }]])    // buscarPossivelDuplicataPorNome — ACHOU por nome
+      .mockResolvedValueOnce([{ insertId: 123 }]);                      // INSERT INTO clientes
+
+    const r = await processarPastaCliente({ id: 'pastaX', name: 'JOAO DA SILVA' });
+
+    expect(r.status).toBe('criado'); // não bloqueou, só avisou
+    expect(r.possivel_duplicata_id).toBe(999);
+    expect(r.conferir).toContain('possivel_duplicata');
+  });
+
+  test('não marca nada quando o nome é único no sistema', async () => {
+    mockListarArquivos.mockResolvedValue([{ id: 'f1', name: 'RNM.pdf', mimeType: 'application/pdf' }]);
+    mockBaixarArquivo.mockResolvedValue(Buffer.from('%PDF-fake'));
+    mockExtrairDados.mockResolvedValue({ tipo_doc: 'rnm', nome: 'PESSOA UNICA', numero_doc: 'G1', cpf: '444.444.444-44' });
+
+    mockQuery
+      .mockResolvedValueOnce([[]])                 // buscarClienteExistente
+      .mockResolvedValueOnce([[]])                 // buscarPossivelDuplicataPorNome — nada encontrado
+      .mockResolvedValueOnce([{ insertId: 456 }]); // INSERT
+
+    const r = await processarPastaCliente({ id: 'pastaY', name: 'PESSOA UNICA' });
+    expect(r.possivel_duplicata_id).toBeUndefined();
+    expect(r.conferir).not.toContain('possivel_duplicata');
   });
 });
 

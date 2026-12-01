@@ -44,6 +44,24 @@ async function buscarClienteExistente({ cpf, rnm, folderId }) {
   return rows[0] || null;
 }
 
+// Achado em produção em 2026-12-01: duas duplicatas reais foram criadas
+// porque o OCR errou 1-2 dígitos do CPF/RNM entre leituras (ex: uma pasta
+// lida certo no RNM mas errado no CPF, outra pasta da mesma pessoa certo no
+// CPF mas errado no RNM) — o match exato por cpf/rnm não pegou, mesmo sendo
+// a mesma pessoa com o nome idêntico. Isso aqui é uma segunda checagem, só
+// por nome (normalizado) — NUNCA bloqueia nem mescla automaticamente (duas
+// pessoas diferentes podem ter o mesmo nome de verdade, caso real já visto
+// no sistema), só marca em dados_json.possivel_duplicata_id pra alguém da
+// equipe conferir.
+async function buscarPossivelDuplicataPorNome(nome, excluirId) {
+  if (!nome) return null;
+  const [rows] = await db.query(
+    `SELECT id, nome FROM clientes WHERE arquivado = 0 AND UPPER(TRIM(nome)) = UPPER(TRIM(?)) AND id != ? LIMIT 1`,
+    [nome, excluirId || 0]
+  );
+  return rows[0] || null;
+}
+
 // A partir das extrações de todos os arquivos da pasta, decide os dados
 // principais do cliente — nome/RNM sempre do documento RNM, endereço sempre
 // do comprovante (nunca do nome de quem aparece nele, se for outra pessoa).
@@ -134,12 +152,19 @@ async function processarPastaCliente(pasta) {
   if (!dataNasc) camposConferir.push('data_nascimento');
 
   const existente = await buscarClienteExistente({ cpf, rnm: rnmNum, folderId: pasta.id });
+  // Segunda checagem, só por nome — não decide nada sozinha, só marca pra
+  // conferência humana (ver comentário na função pra entender por quê não
+  // mescla automaticamente).
+  const possivelDuplicata = await buscarPossivelDuplicataPorNome(nome, existente?.id);
+  if (possivelDuplicata) camposConferir.push('possivel_duplicata');
+
   const driveUrl = `https://drive.google.com/drive/folders/${pasta.id}`;
   const dadosJson = JSON.stringify({
     origem: 'cadastro_automatico_drive',
     conferir: camposConferir,
     tem_contrato: !!doContrato,
     processado_em: new Date().toISOString(),
+    ...(possivelDuplicata ? { possivel_duplicata_id: possivelDuplicata.id, possivel_duplicata_nome: possivelDuplicata.nome } : {}),
   });
 
   let clienteId;
@@ -178,7 +203,11 @@ async function processarPastaCliente(pasta) {
 
   const contrato = doContrato ? await aplicarContratoNoCliente(clienteId, doContrato.dados) : { valor_aplicado: false, parcelas_criadas: 0 };
 
-  return { pasta: pasta.name, pasta_id: pasta.id, status, cliente_id: clienteId, conferir: camposConferir, ...contrato };
+  return {
+    pasta: pasta.name, pasta_id: pasta.id, status, cliente_id: clienteId, conferir: camposConferir,
+    ...(possivelDuplicata ? { possivel_duplicata_id: possivelDuplicata.id, possivel_duplicata_nome: possivelDuplicata.nome } : {}),
+    ...contrato,
+  };
 }
 
 // Registra (incrementa) a tentativa de processar essa pasta — independe de
