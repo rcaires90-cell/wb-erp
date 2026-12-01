@@ -187,7 +187,14 @@ async function processarPastaCliente(pasta) {
 // pasta cujo cliente já existe mas ainda não tem valor preenchido (ainda
 // esperando o contrato aparecer) — só pula a pasta quando o cliente ligado a
 // ela já está com valor > 0.
-async function escanearNovosClientes() {
+//
+// `limite` corta quantas pastas são processadas NESTA chamada (default 5) —
+// cada pasta pode ter vários PDFs grandes convertidos em imagem pra OCR, e
+// processar dezenas de pastas numa chamada só já derrubou o container por
+// uso de memória (achado em produção em 2026-12-01). Chamar de novo repete o
+// processo pras pastas que sobraram — pastas já completas (valor>0) são
+// puladas automaticamente, então repetir a chamada é seguro e idempotente.
+async function escanearNovosClientes({ limite = 5 } = {}) {
   if (!googleDrive.ativo()) {
     return { ok: false, erro: 'Google Drive não configurado (GOOGLE_SERVICE_ACCOUNT_JSON ausente)' };
   }
@@ -197,10 +204,14 @@ async function escanearNovosClientes() {
   );
   const porPasta = new Map(clientesComPasta.map(c => [c.drive_folder_id, c]));
 
+  const pendentes = pastas.filter(p => {
+    const clienteLigado = porPasta.get(p.id);
+    return !(clienteLigado && parseFloat(clienteLigado.valor) > 0);
+  });
+  const lote = pendentes.slice(0, limite);
+
   const resultados = [];
-  for (const pasta of pastas) {
-    const clienteLigado = porPasta.get(pasta.id);
-    if (clienteLigado && parseFloat(clienteLigado.valor) > 0) continue; // já completo, nada a fazer
+  for (const pasta of lote) {
     try {
       resultados.push(await processarPastaCliente(pasta));
     } catch (e) {
@@ -208,7 +219,14 @@ async function escanearNovosClientes() {
       resultados.push({ pasta: pasta.name, pasta_id: pasta.id, status: 'erro', erro: e.message });
     }
   }
-  return { ok: true, total_pastas_na_origem: pastas.length, pastas_reavaliadas: resultados.length, resultados };
+  return {
+    ok: true,
+    total_pastas_na_origem: pastas.length,
+    total_pendentes: pendentes.length,
+    pastas_reavaliadas: resultados.length,
+    pastas_restantes: Math.max(0, pendentes.length - resultados.length),
+    resultados,
+  };
 }
 
 module.exports = {
