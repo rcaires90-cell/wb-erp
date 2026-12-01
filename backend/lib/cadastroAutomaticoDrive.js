@@ -12,27 +12,20 @@
 const db = require('../db');
 const googleDrive = require('./googleDrive');
 const { extrairDadosDocumento, composerEndereco } = require('./ocrDocumento');
-const { pdfParaImagensPng } = require('./pdfToImages');
 
 const NOVOS_CLIENTES_FOLDER_ID = '1oxLqnNfKB-zm6-nZAadRmDe3dHsV5oEw';
 const CLIENTES_NATURALIZACAO_FOLDER_ID = '1iyc-FG9FT8WyQ5ngvdoG5hug72vbLXUZ';
 
-const MIME_IMAGEM = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic']);
+const MIME_SUPORTADO = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf']);
 
-// Só 1 página por PDF aqui (vs. 2 no OCR manual de ocr-documento.js) —
-// processar muitos arquivos em sequência nessa varredura em lote já
-// derrubou o container por memória/tempo (ver docs/CADASTRO-AUTOMATICO-
-// DRIVE.md); documento de identidade/comprovante raramente precisa da 2ª
-// página mesmo, e o contrato tem a cláusula de pagamento perto do início.
+// Claude lê PDF nativamente (content block "document") — não precisa mais
+// converter página em imagem antes. Isso também tirou uma fonte real de uso
+// de memória/CPU que contribuiu pro container cair durante os testes em
+// lote com a Groq (ver docs/CADASTRO-AUTOMATICO-DRIVE.md).
 async function arquivoParaPaginas(arquivo) {
+  if (!MIME_SUPORTADO.has(arquivo.mimeType)) return null; // .docx, planilha etc. — ignora
   const buf = await googleDrive.baixarArquivo(arquivo.id);
-  if (arquivo.mimeType === 'application/pdf') {
-    return (await pdfParaImagensPng(buf, 1)).map(b => ({ buf: b, mime: 'image/png' }));
-  }
-  if (MIME_IMAGEM.has(arquivo.mimeType)) {
-    return [{ buf, mime: arquivo.mimeType }];
-  }
-  return null; // tipo não suportado (.docx, planilha etc.) — ignora
+  return [{ buf, mime: arquivo.mimeType }];
 }
 
 const limparCPF = (v) => (v ? v.replace(/\D/g, '') : null);

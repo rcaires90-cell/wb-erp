@@ -1,21 +1,26 @@
 // Extração de dados de documentos (RNM/passaporte/identidade/contrato/
-// comprovante de endereço) via Groq Vision — usado tanto pela rota de upload
-// manual (routes/ocr-documento.js) quanto pelo cadastro automático a partir
-// do Drive (lib/cadastroAutomaticoDrive.js). Mantido num só lugar pra nunca
-// divergir o prompt/schema entre os dois fluxos.
-const Groq = require('groq-sdk');
-
-// qwen3.6-27b foi descontinuado pela Groq (passou a dar 404 model_not_found
-// em 2026-12-01, achado ao rodar o cadastro automático do Drive em escala —
-// até então ninguém tinha notado porque o OCR manual é usado 1 documento por
-// vez e o erro não tinha aparecido). qwen3.8-27b é o sucessor direto.
-const VISION_MODEL = 'qwen/qwen3.8-27b';
+// comprovante de endereço) via Claude (Anthropic) — usado tanto pela rota de
+// upload manual (routes/ocr-documento.js) quanto pelo cadastro automático a
+// partir do Drive (lib/cadastroAutomaticoDrive.js). Mantido num só lugar pra
+// nunca divergir o prompt/schema entre os dois fluxos.
+//
+// Era Groq (qwen) até 2026-12-01 — trocado de volta pra Claude (já tinha
+// sido usado em 2026-07-30, mas foi pra Groq quando a conta Anthropic ficou
+// sem crédito) depois de achar a cota diária de tokens da Groq praticamente
+// esgotada (TPD compartilhado com o VistosWB, outro projeto) ao rodar o
+// cadastro automático em lote. Vantagem de quebra: Claude lê PDF nativamente
+// (content block "document"), então não precisa mais converter página em
+// imagem antes — isso tirou uma fonte real de uso de memória/CPU que
+// contribuiu pro container cair durante os testes em lote.
+const Anthropic = require('@anthropic-ai/sdk');
+const ANTHROPIC_MODEL = 'claude-haiku-4-5-20251001';
 
 const PROMPT = `Você é um sistema de OCR especializado em documentos de imigração e contratos brasileiros.
-Analise esta(s) imagem(ns) — pode ser passaporte, RNM, CRNM, visto, carteira de identidade, comprovante de
-endereço (conta de luz/água/internet, extrato bancário com endereço, contrato de aluguel), OU um contrato de
-prestação de serviços (nesse caso os dados costumam estar na "qualificação das partes", ex: "NOME, nacionalidade,
-portador do CPF nº X, RNM nº Y, residente e domiciliado em Z") — e extraia os dados.
+Analise o(s) documento(s) anexado(s) (imagem ou PDF) — pode ser passaporte, RNM, CRNM, visto, carteira de
+identidade, comprovante de endereço (conta de luz/água/internet, extrato bancário com endereço, contrato de
+aluguel), OU um contrato de prestação de serviços (nesse caso os dados costumam estar na "qualificação das
+partes", ex: "NOME, nacionalidade, portador do CPF nº X, RNM nº Y, residente e domiciliado em Z") — e extraia
+os dados.
 
 Se for um contrato, procure também a cláusula de pagamento (geralmente "CLÁUSULA 2 — DO PAGAMENTO" ou similar),
 que costuma trazer o valor total, a forma de pagamento (PIX/Boleto/Cartão/Transferência/Dinheiro) e o
@@ -75,48 +80,46 @@ function normalizarDatasDados(dados) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// paginas: [{ buf: Buffer, mime: 'image/png'|'image/jpeg'|... }]
-async function extrairDadosDocumento(paginas) {
-  if (!process.env.GROQ_API_KEY) throw new Error('GROQ_API_KEY não configurada');
-  const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
+// arquivos: [{ buf: Buffer, mime: 'application/pdf'|'image/png'|'image/jpeg'|... }]
+// PDF vai inteiro (content block "document"), sem converter página em
+// imagem — Claude lê PDF nativamente.
+async function extrairDadosDocumento(arquivos) {
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY não configurada');
+  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
   const content = [{ type: 'text', text: PROMPT }];
-  for (const { buf, mime } of paginas) {
-    content.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${buf.toString('base64')}` } });
+  for (const { buf, mime } of arquivos) {
+    if (mime === 'application/pdf') {
+      content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } });
+    } else {
+      content.push({ type: 'image', source: { type: 'base64', media_type: mime, data: buf.toString('base64') } });
+    }
   }
 
-  const chamar = () => client.chat.completions.create({
-    model: VISION_MODEL,
-    messages: [{ role: 'user', content }],
-    response_format: { type: 'json_object' },
-    reasoning_effort: 'none',
-    temperature: 0,
+  const chamar = () => client.messages.create({
+    model: ANTHROPIC_MODEL,
     max_tokens: 1200,
+    messages: [{ role: 'user', content }],
   });
 
-  let completion;
+  let resposta;
   let tentativa = 0;
   for (;;) {
     try {
-      completion = await chamar();
+      resposta = await chamar();
       break;
     } catch (e) {
       tentativa++;
-      // Limite "por dia" (TPD) não se resolve esperando alguns segundos —
-      // só reseta depois de um dia inteiro. Tentar de novo nesse caso só
-      // trava a chamada até estourar o timeout do proxy, sem nenhuma chance
-      // real de dar certo (achado em produção em 2026-12-01, processando o
-      // cadastro automático do Drive em lote — ver docs/CADASTRO-
-      // AUTOMATICO-DRIVE.md). Falha rápido nesse caso específico.
+      // "Your credit balance is too low" vem como invalid_request_error —
+      // não adianta tentar de novo nunca (só resolve adicionando crédito na
+      // conta). Mesma lição de 2026-07-30: não insistir num erro que não se
+      // resolve esperando.
       const mensagem = [e.message, e.error?.message, e.error?.error?.message].filter(Boolean).join(' | ');
-      const limiteDiario = /per day|tokens per day|\bTPD\b/i.test(mensagem);
-      if (e.status === 429 && limiteDiario) {
-        throw e;
-      }
-      if ((e.status === 413 || e.status === 429) && tentativa < 3) {
+      if (/credit balance/i.test(mensagem)) throw e;
+      if (e.status === 429 && tentativa < 3) {
         const retryAfterHeader = typeof e.headers?.get === 'function' ? e.headers.get('retry-after') : e.headers?.['retry-after'];
         const retryAfterSeg = Number(retryAfterHeader);
-        const esperaMs = (Number.isFinite(retryAfterSeg) && retryAfterSeg > 0 ? Math.min(retryAfterSeg, 90) + 2 : 20) * 1000;
+        const esperaMs = (Number.isFinite(retryAfterSeg) && retryAfterSeg > 0 ? Math.min(retryAfterSeg, 60) + 2 : 15) * 1000;
         await sleep(esperaMs);
       } else {
         throw e;
@@ -124,8 +127,17 @@ async function extrairDadosDocumento(paginas) {
     }
   }
 
-  let texto = (completion.choices[0]?.message?.content || '').trim();
+  let texto = (resposta.content || []).map(b => b.text || '').join('').trim();
   texto = texto.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  // Blindagem extra: Claude (diferente da Groq) não tem um "modo JSON"
+  // forçado via parâmetro — se vier algum texto antes/depois do objeto
+  // apesar do prompt pedir só JSON, pega só o trecho entre a primeira
+  // { e a última }.
+  if (!texto.startsWith('{')) {
+    const inicio = texto.indexOf('{');
+    const fim = texto.lastIndexOf('}');
+    if (inicio !== -1 && fim > inicio) texto = texto.slice(inicio, fim + 1);
+  }
 
   let dados;
   try {
