@@ -114,6 +114,23 @@ async function acompanharAntecedenteCriminal(clienteId, antes, fields) {
 
 router.use(auth);
 
+// ── POST /api/clientes/escanear-drive ─────────────
+// Varre a pasta "NOVOS CLIENTES" do Drive e cadastra/atualiza clientes a
+// partir dos documentos encontrados (OCR via IA) — ver
+// docs/CADASTRO-AUTOMATICO-DRIVE.md. Mesmo nível de permissão de criar um
+// cliente manualmente (qualquer usuário autenticado, não só CEO).
+router.post('/escanear-drive', async (req, res) => {
+  try {
+    const { escanearNovosClientes } = require('../lib/cadastroAutomaticoDrive');
+    const resultado = await escanearNovosClientes();
+    if (!resultado.ok) return res.status(503).json(resultado);
+    res.json(resultado);
+  } catch (e) {
+    console.error('[clientes POST /escanear-drive]', e);
+    res.status(500).json({ erro: e.message });
+  }
+});
+
 // ── GET /api/clientes ─────────────────────────────
 // Query params: ?busca=&status=&responsavel=&page=1&limit=50&arquivados=0
 router.get('/', async (req, res) => {

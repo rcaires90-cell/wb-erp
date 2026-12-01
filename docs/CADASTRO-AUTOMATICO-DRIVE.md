@@ -1,0 +1,36 @@
+# Nova pasta de cliente no Drive → cadastro automático no sistema
+
+Regra: quando o Renato cria uma pasta nova de cliente no Drive, o sistema (WB ERP) já cadastra o cliente com os dados dos documentos, sem ninguém digitar nada.
+
+## 1. Onde fica a pasta
+
+Drive compartilhado da WB → CLIENTES - NATURALIZAÇÃO → NOVOS CLIENTES → uma pasta por cliente
+
+- ID da pasta NOVOS CLIENTES: `1oxLqnNfKB-zm6-nZAadRmDe3dHsV5oEw`
+- ID da pasta CLIENTES - NATURALIZAÇÃO: `1iyc-FG9FT8WyQ5ngvdoG5hug72vbLXUZ`
+- O nome da pasta é o nome do cliente (ex.: NOME SOBRENOME; às vezes vem com o país, ex.: NOME - HAITI).
+- Outras subpastas de CLIENTES - NATURALIZAÇÃO (PROCESSO EM ANDAMENTO, NATURALIZADOS, PROCESSOS NEGADOS) mostram em que fase o cliente está — mover a pasta pode virar mudança de status no sistema (**não implementado ainda**, ver seção 4).
+
+## 2. O que o sistema faz hoje
+
+Implementado em `backend/lib/googleDrive.js` + `backend/lib/cadastroAutomaticoDrive.js`, via `POST /api/clientes/escanear-drive`:
+
+1. Lista as subpastas de NOVOS CLIENTES.
+2. Pula qualquer pasta cujo ID já esteja vinculado a um cliente (`clientes.drive_folder_id`) — evita reprocessar.
+3. Pra cada pasta nova, lê os arquivos (imagem/PDF — outros tipos como .docx são ignorados) e manda cada um pro OCR/IA (`lib/ocrDocumento.js`, reaproveitado da leitura manual de documento já existente no sistema).
+4. Extrai: nome completo (**sempre do RNM**, nunca do comprovante de endereço), RNM, CPF, data de nascimento, nacionalidade (do RNM) e endereço+CEP (**sempre do comprovante** — se o comprovante estiver em nome de outra pessoa, usa só o endereço, ignora o nome dele).
+5. Cria o cliente (serviço = Naturalização Brasileira, status = Pendente Documentação) ou, se já existir um cliente com o mesmo CPF, RNM ou ID de pasta, **atualiza** o cadastro existente em vez de duplicar.
+6. Campo que o OCR não conseguiu ler com segurança fica vazio — nunca inventa dado — e é listado em `clientes.dados_json.conferir` (ex.: `["cpf","endereco"]`) pra alguém da equipe conferir depois.
+7. Se a pasta ainda não tem nenhum documento com nome legível, a pasta é pulada (sem criar nada) e será reavaliada automaticamente na próxima varredura.
+
+## 3. O que falta pra ficar 100% automático
+
+- **Hoje é sob demanda** (`POST /api/clientes/escanear-drive`), não roda sozinho ainda. Só vira cron (ex.: a cada X horas, `node-cron` já usado em outros lugares do `server.js`) depois de verificado funcionando de ponta a ponta em produção — lição de uma rotina anterior que foi dada como funcionando sem ter sido testada de verdade (ver `project_wb_erp.md`).
+- **Mover pasta = mudar status** (seção 1, PROCESSO EM ANDAMENTO / NATURALIZADOS / PROCESSOS NEGADOS) — não implementado. Exigiria ficar de olho na localização atual de cada pasta vinculada, não só na pasta de origem.
+- **Geração automática dos 4 documentos quando o valor chegar** — esse pedaço já está coberto por `docs/CONTRATOS.md` (regra separada, mesma data), falta integrar as duas pontas (o cadastro automático cria o cliente; quando o Renato informar valor/parcelas, aí sim dispara a geração dos 4 PDFs na própria pasta do cliente).
+
+## 4. Credenciais usadas
+
+**Reaproveita a mesma conta de serviço do Google Agenda** (`GOOGLE_SERVICE_ACCOUNT_JSON`, já configurada no Railway) — não foi criada nenhuma credencial nova. A pasta `NOVOS CLIENTES` (e o restante de `CLIENTES - NATURALIZAÇÃO`, pra cobrir a geração de documentos na própria pasta do cliente) precisa estar compartilhada com o e-mail dessa conta de serviço, nível Editor.
+
+Banco de dados: **MySQL real no Railway** (tabela `clientes`), não Supabase — correção em relação ao texto original do pedido, que citava Supabase por engano (confusão com um protótipo antigo e separado, ver `project_wb_assessoria.md`).
