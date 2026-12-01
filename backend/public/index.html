@@ -3365,7 +3365,12 @@ function tabelaClientes(lista) {
           const _faseDef2 = getFases(c.servico)[0]?.id || 'pre_protocolo';
           const faseIdx2 = Math.max(0, getFaseIdx(c.processo_fase || _faseDef2, c.servico));
             const faseInfo = getFases(c.servico)[faseIdx2];
-            const diasAnt = diasRestantesAntecedente(c);
+            // Depois de protocolado (qualquer fase além de pré-protocolo, o que
+            // já inclui concluído/naturalizados), o antecedente já valeu pro
+            // protocolo — para de contar dias vencido (pedido do usuário em
+            // 2026-12-02). Mesma função já usada no alerta de notificação.
+            const jaProtocolou = window.WBAntecedente?.protocolado(c);
+            const diasAnt = jaProtocolou ? null : diasRestantesAntecedente(c);
             const antCor = diasAnt===null?'var(--text3)':diasAnt<0?'var(--red)':diasAnt<=30?'var(--orange)':'var(--green)';
             return `
           <tr onclick="openCliente(${c.id})">
@@ -3398,7 +3403,9 @@ function tabelaClientes(lista) {
             <td style="max-width:140px">
               ${diasAnt !== null
                 ? `<div style="font-size:0.8rem;font-weight:700;color:${antCor}">${diasAnt < 0 ? Math.abs(diasAnt)+'d vencido' : diasAnt+'d restantes'}</div><div style="font-size:0.65rem;color:var(--text3)">antecedente</div>`
-                : `<span style="font-size:0.72rem;color:var(--text3)">—</span>`}
+                : jaProtocolou
+                  ? `<span style="font-size:0.72rem;color:var(--text3)" title="Processo já protocolado — antecedente não vence mais">✓ Protocolado</span>`
+                  : `<span style="font-size:0.72rem;color:var(--text3)">—</span>`}
             </td>
           </tr>`;
         }).join('')}
@@ -3708,8 +3715,12 @@ async function openCliente(id) {
         const solicitado = c.doc_antecedente_solicitado_em ? String(c.doc_antecedente_solicitado_em).slice(0,10) : '';
         const validade    = c.doc_antecedente_val ? String(c.doc_antecedente_val).slice(0,10) : '';
         const legalizado  = !!c.doc_antecedente;
+        // Depois de protocolado (qualquer fase além de pré-protocolo, já
+        // inclui concluído/naturalizados), para de contar dias vencido — o
+        // antecedente já valeu pro protocolo (pedido do usuário em 2026-12-02).
+        const jaProtocolou = window.WBAntecedente?.protocolado(c);
         let diasStr = '', cor = 'var(--text3)', urgente = false;
-        if (validade) {
+        if (validade && !jaProtocolou) {
           const dias = Math.ceil((new Date(validade+'T12:00') - new Date()) / 864e5);
           diasStr = dias < 0 ? `${Math.abs(dias)}d vencido` : `${dias}d restantes`;
           cor = dias < 0 ? 'var(--red)' : dias < 30 ? 'var(--orange)' : 'var(--green)';
@@ -3736,7 +3747,8 @@ async function openCliente(id) {
               <div style="display:flex;align-items:center;gap:6px">
                 <input type="date" value="${validade}" onchange="updateDocVal(${c.id},'doc_antecedente_val',this.value);carregarTarefas(${c.id})"
                   style="flex:1;min-width:0;background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:4px 8px;color:var(--text);font-size:0.78rem;outline:none;font-family:inherit">
-                ${diasStr?`<span style="font-size:0.66rem;font-weight:700;color:${cor};white-space:nowrap">${diasStr}</span>`:''}
+                ${diasStr?`<span style="font-size:0.66rem;font-weight:700;color:${cor};white-space:nowrap">${diasStr}</span>`
+                  :(validade && jaProtocolou?`<span style="font-size:0.66rem;color:var(--text3);white-space:nowrap" title="Processo já protocolado — não vence mais">✓ Protocolado</span>`:'')}
               </div>
             </div>
           </div>
@@ -3753,18 +3765,22 @@ async function openCliente(id) {
           { field:'doc_rnm_val',        label:'🪪 RNM' },
         ].map(({field, label}) => {
           const rawVal = c[field] ? String(c[field]).slice(0,10) : '';
-          let diasStr = '', cor = 'var(--text3)';
-          if (rawVal) {
-            const dias = Math.ceil((new Date(rawVal+'T12:00') - new Date()) / 864e5);
+          // Depois de protocolado, para de contar dias vencido (pedido do
+          // usuário em 2026-12-02) — mesma regra aplicada no antecedente.
+          const jaProtocolou = window.WBAntecedente?.protocolado(c);
+          let diasStr = '', cor = 'var(--text3)', dias = null;
+          if (rawVal && !jaProtocolou) {
+            dias = Math.ceil((new Date(rawVal+'T12:00') - new Date()) / 864e5);
             diasStr = dias < 0 ? ` · ${Math.abs(dias)}d vencido` : ` · ${dias}d`;
             cor = dias < 0 ? 'var(--red)' : dias < 30 ? 'var(--orange)' : 'var(--green)';
           }
-          return `<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;border:1px solid ${rawVal && Math.ceil((new Date(rawVal+'T12:00')-new Date())/864e5)<30?'rgba(245,158,11,0.3)':'var(--border)'}">
+          return `<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;border:1px solid ${dias!==null && dias<30?'rgba(245,158,11,0.3)':'var(--border)'}">
             <div style="font-size:0.72rem;color:var(--text2);font-weight:600;margin-bottom:6px">${label}</div>
             <div style="display:flex;align-items:center;gap:8px">
               <input type="date" value="${rawVal}" onchange="updateDocVal(${c.id},'${field}',this.value)"
                 style="flex:1;background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:4px 8px;color:var(--text);font-size:0.78rem;outline:none;font-family:inherit">
-              ${rawVal?`<span style="font-size:0.7rem;font-weight:700;color:${cor}">${diasStr}</span>`:''}
+              ${diasStr?`<span style="font-size:0.7rem;font-weight:700;color:${cor}">${diasStr}</span>`
+                :(rawVal && jaProtocolou?`<span style="font-size:0.68rem;color:var(--text3)" title="Processo já protocolado — não vence mais">· ✓ Protocolado</span>`:'')}
             </div>
           </div>`;
         }).join('')}
