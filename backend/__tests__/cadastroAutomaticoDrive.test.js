@@ -73,6 +73,49 @@ describe('decidirDadosPrincipais', () => {
   });
 });
 
+describe('processarPastaCliente — pasta com mais de uma pessoa (casal)', () => {
+  // Achado em produção em 2026-12-01: uma pasta conjunta de casal (RNM de
+  // duas pessoas diferentes na mesma pasta) causava leitura não-determinística
+  // — cada varredura pegava o PRIMEIRO RNM encontrado, ora uma pessoa ora
+  // outra, criando/atualizando clientes errados de ida e volta.
+  beforeEach(() => {
+    mockQuery.mockReset();
+    mockListarArquivos.mockReset();
+    mockBaixarArquivo.mockReset();
+    mockExtrairDados.mockReset();
+  });
+
+  test('marca multiplas_pessoas e NÃO cria/atualiza nada quando há 2 RNMs com nomes diferentes', async () => {
+    mockListarArquivos.mockResolvedValue([
+      { id: 'f1', name: 'RNM - PESSOA A.pdf', mimeType: 'application/pdf' },
+      { id: 'f2', name: 'RNM - PESSOA B.pdf', mimeType: 'application/pdf' },
+    ]);
+    mockBaixarArquivo.mockResolvedValue(Buffer.from('%PDF-fake'));
+    mockExtrairDados
+      .mockResolvedValueOnce({ tipo_doc: 'rnm', nome: 'PESSOA A', numero_doc: 'G1' })
+      .mockResolvedValueOnce({ tipo_doc: 'rnm', nome: 'PESSOA B', numero_doc: 'G2' });
+
+    const r = await processarPastaCliente({ id: 'pastaCasal', name: 'PESSOA A E PESSOA B' });
+
+    expect(r.status).toBe('multiplas_pessoas');
+    expect(r.nomes).toEqual(expect.arrayContaining(['PESSOA A', 'PESSOA B']));
+    expect(mockQuery).not.toHaveBeenCalled(); // não tentou criar/atualizar nada
+  });
+
+  test('não marca multiplas_pessoas quando só tem 1 RNM (mesmo com outros documentos)', async () => {
+    mockListarArquivos.mockResolvedValue([{ id: 'f1', name: 'RNM.pdf', mimeType: 'application/pdf' }]);
+    mockBaixarArquivo.mockResolvedValue(Buffer.from('%PDF-fake'));
+    mockExtrairDados.mockResolvedValue({ tipo_doc: 'rnm', nome: 'PESSOA UNICA', numero_doc: 'G1', cpf: '555.555.555-55' });
+    mockQuery
+      .mockResolvedValueOnce([[]])                 // buscarClienteExistente
+      .mockResolvedValueOnce([[]])                 // buscarPossivelDuplicataPorNome
+      .mockResolvedValueOnce([{ insertId: 1 }]);   // INSERT
+
+    const r = await processarPastaCliente({ id: 'pastaNormal', name: 'PESSOA UNICA' });
+    expect(r.status).toBe('criado');
+  });
+});
+
 describe('processarPastaCliente — aviso de possível duplicata por nome', () => {
   // Achado em produção em 2026-12-01: duas duplicatas reais criadas porque o
   // OCR errou 1-2 dígitos do CPF/RNM, então o match exato não pegou mesmo

@@ -142,6 +142,21 @@ async function processarPastaCliente(pasta) {
 
   if (!extracoes.length) return { pasta: pasta.name, pasta_id: pasta.id, status: 'sem_documentos_legiveis' };
 
+  // Pasta com documento de RNM de mais de uma pessoa (nomes diferentes) —
+  // pasta conjunta de casal, por exemplo. Achado em produção em 2026-12-01:
+  // sem essa checagem, cada varredura pegava o PRIMEIRO RNM encontrado na
+  // pasta de forma não-determinística (ordem dos arquivos no Drive não é
+  // garantida), ora extraindo uma pessoa, ora a outra, da MESMA pasta —
+  // criou duplicata indo e voltando entre os dois nomes. Nunca tenta
+  // adivinhar qual das pessoas processar: marca a pasta pra separação manual.
+  const nomesDistintosRNM = [...new Set(
+    extracoes.filter(e => e.dados.tipo_doc === 'rnm' && e.dados.nome)
+      .map(e => e.dados.nome.trim().toUpperCase())
+  )];
+  if (nomesDistintosRNM.length > 1) {
+    return { pasta: pasta.name, pasta_id: pasta.id, status: 'multiplas_pessoas', nomes: nomesDistintosRNM };
+  }
+
   const { nome, cpf, rnmNum, dataNasc, nacionalidade, endereco, doContrato } = decidirDadosPrincipais(extracoes);
   if (!nome) return { pasta: pasta.name, pasta_id: pasta.id, status: 'sem_nome_ainda', arquivos_lidos: extracoes.map(e => e.arquivo) };
 
@@ -170,14 +185,20 @@ async function processarPastaCliente(pasta) {
   let clienteId;
   let status;
   if (existente) {
+    // Só PREENCHE campo que ainda está vazio — nunca sobrescreve um valor já
+    // existente com uma releitura nova de OCR. Achado em produção em
+    // 2026-12-01: sem essa proteção, reprocessar a mesma pasta (ex: fila
+    // revisitando pasta com contrato ainda não lido) podia reverter um CPF
+    // já corrigido manualmente de volta pro valor errado que o OCR leu dessa
+    // vez — OCR não é 100% consistente entre leituras da mesma imagem.
     await db.query(
       `UPDATE clientes SET
-        nome = COALESCE(NULLIF(?,''), nome),
-        cpf = COALESCE(NULLIF(?,''), cpf),
-        rnm = COALESCE(NULLIF(?,''), rnm),
-        pais = COALESCE(NULLIF(?,''), pais),
-        endereco = COALESCE(NULLIF(?,''), endereco),
-        data_nascimento = COALESCE(?, data_nascimento),
+        nome = COALESCE(NULLIF(nome,''), ?),
+        cpf = COALESCE(NULLIF(cpf,''), ?),
+        rnm = COALESCE(NULLIF(rnm,''), ?),
+        pais = COALESCE(NULLIF(pais,''), ?),
+        endereco = COALESCE(NULLIF(endereco,''), ?),
+        data_nascimento = COALESCE(data_nascimento, ?),
         drive_folder_id = ?, drive_folder_url = ?,
         dados_json = ?
        WHERE id = ?`,
