@@ -75,6 +75,11 @@ function normalizarDatasDados(dados) {
   if (Array.isArray(dados.parcelas)) {
     dados.parcelas.forEach(p => { if (p.vencimento) p.vencimento = normalizarData(p.vencimento); });
   }
+  // Blindagem: o prompt pede nome em maiúsculas, mas nem todo modelo obedece
+  // à risca (visto na prática: Claude às vezes devolve em minúsculas/Title
+  // Case) — força em código em vez de confiar que o modelo sempre vai seguir
+  // a instrução.
+  if (dados.nome) dados.nome = dados.nome.toUpperCase();
   return dados;
 }
 

@@ -1,4 +1,24 @@
-const { composerEndereco } = require('../lib/ocrDocumento');
+const { composerEndereco, normalizarDatasDados } = require('../lib/ocrDocumento');
+
+describe('normalizarDatasDados', () => {
+  test('força nome em maiúsculas mesmo se o modelo devolver minúsculas/misto', () => {
+    // Achado testando com documento real: o modelo de IA devolveu o nome em
+    // caixa mista (às vezes até com acento inventado) apesar do prompt pedir
+    // maiúsculas normais explicitamente — garantir em código em vez de
+    // confiar que o modelo sempre obedece a instrução.
+    expect(normalizarDatasDados({ nome: 'João da Silva' }).nome).toBe('JOÃO DA SILVA');
+    expect(normalizarDatasDados({ nome: 'maria souza' }).nome).toBe('MARIA SOUZA');
+  });
+
+  test('não quebra quando nome é null/ausente', () => {
+    expect(normalizarDatasDados({ nome: null }).nome).toBeNull();
+    expect(normalizarDatasDados({}).nome).toBeUndefined();
+  });
+
+  test('converte data_nascimento DD/MM/YYYY pra YYYY-MM-DD', () => {
+    expect(normalizarDatasDados({ data_nascimento: '05/11/1990' }).data_nascimento).toBe('1990-11-05');
+  });
+});
 
 describe('composerEndereco (mesmo formato do composerEndereco() do frontend)', () => {
   test('monta endereço completo com todos os campos', () => {
