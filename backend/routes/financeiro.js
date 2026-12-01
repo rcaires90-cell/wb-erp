@@ -7,7 +7,9 @@ const { pdfParaImagensPng } = require('../lib/pdfToImages');
 
 router.use(auth);
 
-const VISION_MODEL = 'qwen/qwen3.6-27b';
+// qwen3.6-27b foi descontinuado pela Groq (404 model_not_found, achado em
+// 2026-12-01) — qwen3.8-27b é o sucessor direto. Ver lib/ocrDocumento.js.
+const VISION_MODEL = 'qwen/qwen3.8-27b';
 
 const uploadExtrato = multer({
   storage: multer.memoryStorage(),

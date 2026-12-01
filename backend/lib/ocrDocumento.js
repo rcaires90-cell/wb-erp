@@ -5,7 +5,11 @@
 // divergir o prompt/schema entre os dois fluxos.
 const Groq = require('groq-sdk');
 
-const VISION_MODEL = 'qwen/qwen3.6-27b';
+// qwen3.6-27b foi descontinuado pela Groq (passou a dar 404 model_not_found
+// em 2026-12-01, achado ao rodar o cadastro automático do Drive em escala —
+// até então ninguém tinha notado porque o OCR manual é usado 1 documento por
+// vez e o erro não tinha aparecido). qwen3.8-27b é o sucessor direto.
+const VISION_MODEL = 'qwen/qwen3.8-27b';
 
 const PROMPT = `Você é um sistema de OCR especializado em documentos de imigração e contratos brasileiros.
 Analise esta(s) imagem(ns) — pode ser passaporte, RNM, CRNM, visto, carteira de identidade, comprovante de

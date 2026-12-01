@@ -107,10 +107,16 @@ async function listarSubpastas(folderId) {
   return j?.files || [];
 }
 
-// Lista arquivos (não-pastas) diretos de um folderId.
+// Lista arquivos (não-pastas, não-nativos do Google) diretos de um folderId.
+// Docs/Sheets/Slides/Forms nativos não têm conteúdo binário pra baixar
+// (dariam 403 em baixarArquivo) e não são o que se espera encontrar numa
+// pasta de documento de cliente — já ficam fora da listagem.
 async function listarArquivos(folderId) {
   if (!ativo()) return [];
-  const q = encodeURIComponent(`'${folderId}' in parents and mimeType != 'application/vnd.google-apps.folder' and trashed = false`);
+  const q = encodeURIComponent(
+    `'${folderId}' in parents and mimeType != 'application/vnd.google-apps.folder' ` +
+    `and not mimeType contains 'application/vnd.google-apps' and trashed = false`
+  );
   const j = await api('GET', `/drive/v3/files?q=${q}&fields=files(id,name,mimeType,createdTime)&pageSize=1000`);
   return j?.files || [];
 }

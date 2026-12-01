@@ -19,22 +19,6 @@ router.post('/backup-agora', async (req, res) => {
   }
 });
 
-// ── GET /api/config/_groq-models ───────────────────
-// TEMPORÁRIO (2026-12-01): o modelo de visão qwen/qwen3.6-27b parou de
-// existir na Groq (404 model_not_found) — listar os modelos disponíveis pra
-// achar o substituto certo. Remover depois de usado.
-router.get('/_groq-models', async (req, res) => {
-  try {
-    const r = await fetch('https://api.groq.com/openai/v1/models', {
-      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
-    });
-    const j = await r.json();
-    res.json(j);
-  } catch (e) {
-    res.status(500).json({ erro: e.message });
-  }
-});
-
 // ── GET /api/config ───────────────────────────────
 // Retorna todas as configurações do sistema como objeto chave:valor
 router.get('/', async (req, res) => {
