@@ -181,6 +181,20 @@ async function processarPastaCliente(pasta) {
   return { pasta: pasta.name, pasta_id: pasta.id, status, cliente_id: clienteId, conferir: camposConferir, ...contrato };
 }
 
+// Registra (incrementa) a tentativa de processar essa pasta — independe de
+// ter criado/atualizado cliente ou não, cobre inclusive pasta vazia/sem
+// documento legível. É o que permite a fila avançar em vez de ficar presa
+// nas mesmas pastas problemáticas pra sempre (ver comentário em
+// escanearNovosClientes abaixo pra entender por quê isso existe).
+async function registrarTentativa(pastaId, status) {
+  await db.query(
+    `INSERT INTO drive_scan_tentativas (pasta_id, tentativas, ultimo_status, ultima_tentativa)
+     VALUES (?, 1, ?, NOW())
+     ON DUPLICATE KEY UPDATE tentativas = tentativas + 1, ultimo_status = VALUES(ultimo_status), ultima_tentativa = NOW()`,
+    [pastaId, status]
+  );
+}
+
 // Varre NOVOS_CLIENTES_FOLDER_ID. Reprocessa toda pasta nova, e também toda
 // pasta cujo cliente já existe mas ainda não tem valor preenchido (ainda
 // esperando o contrato aparecer) — só pula a pasta quando o cliente ligado a
@@ -192,6 +206,14 @@ async function processarPastaCliente(pasta) {
 // uso de memória (achado em produção em 2026-12-01). Chamar de novo repete o
 // processo pras pastas que sobraram — pastas já completas (valor>0) são
 // puladas automaticamente, então repetir a chamada é seguro e idempotente.
+//
+// As pendentes são ordenadas por MENOS tentado primeiro (drive_scan_
+// tentativas) — sem isso, uma pasta vazia ou sem contrato ainda nunca sai da
+// frente da fila (sempre volta a aparecer, já que nunca atinge valor>0), e
+// bloqueia pra sempre as outras pastas atrás dela no lote. Achado em
+// produção em 2026-12-01: rodando várias vezes seguidas, as 3 primeiras
+// pastas "travadas" (1 vazia + 2 sem contrato) se repetiam infinitamente e
+// as 13 pastas atrás delas nunca eram alcançadas.
 async function escanearNovosClientes({ limite = 1 } = {}) {
   if (!googleDrive.ativo()) {
     return { ok: false, erro: 'Google Drive não configurado (GOOGLE_SERVICE_ACCOUNT_JSON ausente)' };
@@ -202,18 +224,26 @@ async function escanearNovosClientes({ limite = 1 } = {}) {
   );
   const porPasta = new Map(clientesComPasta.map(c => [c.drive_folder_id, c]));
 
-  const pendentes = pastas.filter(p => {
-    const clienteLigado = porPasta.get(p.id);
-    return !(clienteLigado && parseFloat(clienteLigado.valor) > 0);
-  });
+  const [tentativasRows] = await db.query('SELECT pasta_id, tentativas FROM drive_scan_tentativas');
+  const tentativasPorPasta = new Map(tentativasRows.map(r => [r.pasta_id, r.tentativas]));
+
+  const pendentes = pastas
+    .filter(p => {
+      const clienteLigado = porPasta.get(p.id);
+      return !(clienteLigado && parseFloat(clienteLigado.valor) > 0);
+    })
+    .sort((a, b) => (tentativasPorPasta.get(a.id) || 0) - (tentativasPorPasta.get(b.id) || 0));
   const lote = pendentes.slice(0, limite);
 
   const resultados = [];
   for (const pasta of lote) {
     try {
-      resultados.push(await processarPastaCliente(pasta));
+      const resultado = await processarPastaCliente(pasta);
+      await registrarTentativa(pasta.id, resultado.status);
+      resultados.push(resultado);
     } catch (e) {
       console.error(`[cadastroAutomaticoDrive] erro processando pasta "${pasta.name}":`, e.message);
+      await registrarTentativa(pasta.id, 'erro').catch(() => {});
       resultados.push({ pasta: pasta.name, pasta_id: pasta.id, status: 'erro', erro: e.message });
     }
   }

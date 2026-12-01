@@ -304,6 +304,13 @@ async function runMigrations() {
       INDEX idx_vencimento (vencimento),
       INDEX idx_paga (paga)
     )`,
+    `CREATE TABLE IF NOT EXISTS drive_scan_tentativas (
+      pasta_id         VARCHAR(100) PRIMARY KEY,
+      tentativas       INT DEFAULT 0,
+      ultimo_status    VARCHAR(50),
+      ultima_tentativa DATETIME,
+      updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    )`,
     `CREATE TABLE IF NOT EXISTS custos_cliente (
       id              INT AUTO_INCREMENT PRIMARY KEY,
       cliente_id      INT NOT NULL,
