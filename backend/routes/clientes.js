@@ -125,7 +125,7 @@ router.post('/escanear-drive', async (req, res) => {
     // Limite pequeno por chamada (default 5) — processar muitas pastas de
     // uma vez já derrubou o container por memória (ver docs/CADASTRO-
     // AUTOMATICO-DRIVE.md). Chamar de novo processa as pastas restantes.
-    const limite = Math.min(20, Math.max(1, parseInt(req.query.limite) || 5));
+    const limite = Math.min(10, Math.max(1, parseInt(req.query.limite) || 1));
     const resultado = await escanearNovosClientes({ limite });
     if (!resultado.ok) return res.status(503).json(resultado);
     res.json(resultado);

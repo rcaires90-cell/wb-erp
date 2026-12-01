@@ -19,10 +19,15 @@ const CLIENTES_NATURALIZACAO_FOLDER_ID = '1iyc-FG9FT8WyQ5ngvdoG5hug72vbLXUZ';
 
 const MIME_IMAGEM = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic']);
 
+// Só 1 página por PDF aqui (vs. 2 no OCR manual de ocr-documento.js) —
+// processar muitos arquivos em sequência nessa varredura em lote já
+// derrubou o container por memória/tempo (ver docs/CADASTRO-AUTOMATICO-
+// DRIVE.md); documento de identidade/comprovante raramente precisa da 2ª
+// página mesmo, e o contrato tem a cláusula de pagamento perto do início.
 async function arquivoParaPaginas(arquivo) {
   const buf = await googleDrive.baixarArquivo(arquivo.id);
   if (arquivo.mimeType === 'application/pdf') {
-    return (await pdfParaImagensPng(buf, 2)).map(b => ({ buf: b, mime: 'image/png' }));
+    return (await pdfParaImagensPng(buf, 1)).map(b => ({ buf: b, mime: 'image/png' }));
   }
   if (MIME_IMAGEM.has(arquivo.mimeType)) {
     return [{ buf, mime: arquivo.mimeType }];
@@ -113,7 +118,7 @@ async function processarPastaCliente(pasta) {
   if (!arquivos.length) return { pasta: pasta.name, pasta_id: pasta.id, status: 'vazia' };
 
   const extracoes = [];
-  for (const arq of arquivos.slice(0, 8)) { // limite de segurança por pasta
+  for (const arq of arquivos.slice(0, 5)) { // limite de segurança por pasta (era 8 — reduzido junto com o limite de pastas por chamada)
     try {
       const paginas = await arquivoParaPaginas(arq);
       if (!paginas) continue;
@@ -188,13 +193,13 @@ async function processarPastaCliente(pasta) {
 // esperando o contrato aparecer) — só pula a pasta quando o cliente ligado a
 // ela já está com valor > 0.
 //
-// `limite` corta quantas pastas são processadas NESTA chamada (default 5) —
+// `limite` corta quantas pastas são processadas NESTA chamada (default 1) —
 // cada pasta pode ter vários PDFs grandes convertidos em imagem pra OCR, e
 // processar dezenas de pastas numa chamada só já derrubou o container por
 // uso de memória (achado em produção em 2026-12-01). Chamar de novo repete o
 // processo pras pastas que sobraram — pastas já completas (valor>0) são
 // puladas automaticamente, então repetir a chamada é seguro e idempotente.
-async function escanearNovosClientes({ limite = 5 } = {}) {
+async function escanearNovosClientes({ limite = 1 } = {}) {
   if (!googleDrive.ativo()) {
     return { ok: false, erro: 'Google Drive não configurado (GOOGLE_SERVICE_ACCOUNT_JSON ausente)' };
   }
