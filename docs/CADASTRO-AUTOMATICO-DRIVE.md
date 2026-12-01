@@ -16,12 +16,13 @@ Drive compartilhado da WB → CLIENTES - NATURALIZAÇÃO → NOVOS CLIENTES → 
 Implementado em `backend/lib/googleDrive.js` + `backend/lib/cadastroAutomaticoDrive.js`, via `POST /api/clientes/escanear-drive`:
 
 1. Lista as subpastas de NOVOS CLIENTES.
-2. Pula qualquer pasta cujo ID já esteja vinculado a um cliente (`clientes.drive_folder_id`) — evita reprocessar.
-3. Pra cada pasta nova, lê os arquivos (imagem/PDF — outros tipos como .docx são ignorados) e manda cada um pro OCR/IA (`lib/ocrDocumento.js`, reaproveitado da leitura manual de documento já existente no sistema).
+2. Pula só a pasta cujo cliente ligado a ela **já tem valor preenchido** (`clientes.valor > 0`) — sinal de que o contrato já foi lido e o cadastro está completo. Pasta nova (sem cliente ainda) ou pasta cujo cliente ainda está com valor 0 (contrato ainda não chegou) continuam sendo reavaliadas a cada varredura.
+3. Pra cada pasta a processar, lê os arquivos (imagem/PDF — outros tipos como .docx são ignorados) e manda cada um pro OCR/IA (`lib/ocrDocumento.js`, reaproveitado da leitura manual de documento já existente no sistema).
 4. Extrai: nome completo (**sempre do RNM**, nunca do comprovante de endereço), RNM, CPF, data de nascimento, nacionalidade (do RNM) e endereço+CEP (**sempre do comprovante** — se o comprovante estiver em nome de outra pessoa, usa só o endereço, ignora o nome dele).
 5. Cria o cliente (serviço = Naturalização Brasileira, status = Pendente Documentação) ou, se já existir um cliente com o mesmo CPF, RNM ou ID de pasta, **atualiza** o cadastro existente em vez de duplicar.
-6. Campo que o OCR não conseguiu ler com segurança fica vazio — nunca inventa dado — e é listado em `clientes.dados_json.conferir` (ex.: `["cpf","endereco"]`) pra alguém da equipe conferir depois.
-7. Se a pasta ainda não tem nenhum documento com nome legível, a pasta é pulada (sem criar nada) e será reavaliada automaticamente na próxima varredura.
+6. **Assim que a pasta tiver o CONTRATO** (`tipo_doc: contrato`, mesmo documento usado na leitura manual de contrato já existente no sistema): usa o valor total e a lista de parcelas extraídos dele pra completar o cadastro — grava `clientes.valor` (só se ainda estiver 0, nunca sobrescreve um valor já informado manualmente) e cria as parcelas em `parcelas` (só se o cliente ainda não tiver nenhuma — mesma cautela contra duplicidade já usada nos fluxos manuais de OCR de contrato). Pedido explícito do usuário: "a partir do momento que abrir a pasta e tiver o contrato, já pode preencher o sistema".
+7. Campo que o OCR não conseguiu ler com segurança fica vazio — nunca inventa dado — e é listado em `clientes.dados_json.conferir` (ex.: `["cpf","endereco"]`) pra alguém da equipe conferir depois.
+8. Se a pasta ainda não tem nenhum documento com nome legível, a pasta é pulada (sem criar nada) e será reavaliada automaticamente na próxima varredura.
 
 ## 3. O que falta pra ficar 100% automático
 

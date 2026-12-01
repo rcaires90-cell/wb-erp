@@ -3,6 +3,12 @@
 // subpastas de NOVOS_CLIENTES_FOLDER_ID, lê os documentos com OCR/IA e
 // cria/atualiza o cadastro em clientes. NUNCA inventa dado: campo que o OCR
 // não leu com segurança fica vazio e listado em dados_json.conferir.
+//
+// Regra adicional do usuário: assim que a pasta tiver o CONTRATO (que já traz
+// valor total e parcelas), o cadastro fica completo — não só nome/RNM/
+// endereço básicos. Por isso uma pasta só é ignorada numa próxima varredura
+// quando o cliente ligado a ela JÁ tem valor preenchido (indício de que o
+// contrato já foi lido); antes disso, continua sendo reavaliada.
 const db = require('../db');
 const googleDrive = require('./googleDrive');
 const { extrairDadosDocumento, composerEndereco } = require('./ocrDocumento');
@@ -40,9 +46,68 @@ async function buscarClienteExistente({ cpf, rnm, folderId }) {
   return rows[0] || null;
 }
 
-// Processa UMA pasta de cliente: baixa e faz OCR dos arquivos, extrai os
-// dados (nome/RNM sempre do documento RNM, endereço sempre do comprovante),
-// e cria ou atualiza o cadastro. Retorna um resumo do que aconteceu.
+// A partir das extrações de todos os arquivos da pasta, decide os dados
+// principais do cliente — nome/RNM sempre do documento RNM, endereço sempre
+// do comprovante (nunca do nome de quem aparece nele, se for outra pessoa).
+function decidirDadosPrincipais(extracoes) {
+  const doRNM = extracoes.find(e => e.dados.tipo_doc === 'rnm');
+  const doContrato = extracoes.find(e => e.dados.tipo_doc === 'contrato');
+  const principal = doRNM || doContrato || extracoes.find(e => e.dados.nome);
+
+  const nome = principal?.dados?.nome?.trim()?.toUpperCase() || null;
+  const cpf = doRNM?.dados?.cpf || doContrato?.dados?.cpf || extracoes.find(e => e.dados.cpf)?.dados?.cpf || null;
+  const rnmNum = doRNM?.dados?.numero_doc || null;
+  const dataNasc = principal?.dados?.data_nascimento || null;
+  const nacionalidade = principal?.dados?.nacionalidade || null;
+
+  const doComprovante = extracoes.find(e => e.dados.tipo_doc === 'comprovante_endereco')
+    || extracoes.find(e => e.dados.endereco_logradouro || e.dados.endereco_cep);
+  const end = doComprovante?.dados || {};
+  const endereco = (end.endereco_logradouro || end.endereco_cep)
+    ? composerEndereco({
+        logradouro: end.endereco_logradouro, numero: end.endereco_numero,
+        complemento: end.endereco_complemento, bairro: end.endereco_bairro,
+        cidade: end.endereco_cidade, uf: end.endereco_uf, cep: end.endereco_cep,
+      })
+    : null;
+
+  return { nome, cpf, rnmNum, dataNasc, nacionalidade, endereco, doContrato };
+}
+
+// Aplica valor total + parcelas do contrato num cliente já criado — só se o
+// cliente ainda não tiver valor preenchido (não sobrescreve algo já
+// informado manualmente) e só cria parcelas se o cliente ainda não tiver
+// NENHUMA (mesma cautela de "sempre checar antes de criar, nunca duplicar"
+// já estabelecida nas sessões anteriores de criação manual de parcelas).
+async function aplicarContratoNoCliente(clienteId, dadosContrato) {
+  const resultado = { valor_aplicado: false, parcelas_criadas: 0 };
+  if (!dadosContrato || !(parseFloat(dadosContrato.valor_total) > 0)) return resultado;
+
+  const [[cliente]] = await db.query('SELECT valor FROM clientes WHERE id = ?', [clienteId]);
+  if (cliente && !(parseFloat(cliente.valor) > 0)) {
+    await db.query('UPDATE clientes SET valor = ? WHERE id = ?', [dadosContrato.valor_total, clienteId]);
+    resultado.valor_aplicado = true;
+  }
+
+  if (Array.isArray(dadosContrato.parcelas) && dadosContrato.parcelas.length) {
+    const [existentes] = await db.query('SELECT id FROM parcelas WHERE cliente_id = ?', [clienteId]);
+    if (!existentes.length) {
+      for (const p of dadosContrato.parcelas) {
+        if (!(parseFloat(p.valor) > 0)) continue;
+        await db.query(
+          'INSERT INTO parcelas (cliente_id, descricao, valor, vencimento, forma_pgto) VALUES (?,?,?,?,?)',
+          [clienteId, `${p.numero || resultado.parcelas_criadas + 1}ª parcela`, p.valor, p.vencimento || null, dadosContrato.forma_pagamento || 'PIX']
+        );
+        resultado.parcelas_criadas++;
+      }
+    }
+  }
+  return resultado;
+}
+
+// Processa UMA pasta de cliente: baixa e faz OCR dos arquivos, decide os
+// dados principais, cria ou atualiza o cadastro e — se houver contrato —
+// aplica valor/parcelas. Retorna um resumo do que aconteceu.
 async function processarPastaCliente(pasta) {
   const arquivos = await googleDrive.listarArquivos(pasta.id);
   if (!arquivos.length) return { pasta: pasta.name, pasta_id: pasta.id, status: 'vazia' };
@@ -61,31 +126,8 @@ async function processarPastaCliente(pasta) {
 
   if (!extracoes.length) return { pasta: pasta.name, pasta_id: pasta.id, status: 'sem_documentos_legiveis' };
 
-  // Nome/RNM sempre do documento RNM — nunca do comprovante de endereço
-  // (regra explícita do usuário).
-  const doRNM = extracoes.find(e => e.dados.tipo_doc === 'rnm');
-  const principal = doRNM || extracoes.find(e => e.dados.nome);
-  const nome = principal?.dados?.nome?.trim()?.toUpperCase() || null;
+  const { nome, cpf, rnmNum, dataNasc, nacionalidade, endereco, doContrato } = decidirDadosPrincipais(extracoes);
   if (!nome) return { pasta: pasta.name, pasta_id: pasta.id, status: 'sem_nome_ainda', arquivos_lidos: extracoes.map(e => e.arquivo) };
-
-  const cpf = principal?.dados?.cpf || extracoes.find(e => e.dados.cpf)?.dados?.cpf || null;
-  const rnmNum = doRNM?.dados?.numero_doc || null;
-  const dataNasc = principal?.dados?.data_nascimento || null;
-  const nacionalidade = principal?.dados?.nacionalidade || null;
-
-  // Endereço sempre do comprovante — se o comprovante estiver em nome de
-  // outra pessoa, o prompt de OCR já instrui a IA a não usar aquele nome
-  // como nome do cliente, só o endereço mesmo.
-  const doComprovante = extracoes.find(e => e.dados.tipo_doc === 'comprovante_endereco')
-    || extracoes.find(e => e.dados.endereco_logradouro || e.dados.endereco_cep);
-  const end = doComprovante?.dados || {};
-  const endereco = (end.endereco_logradouro || end.endereco_cep)
-    ? composerEndereco({
-        logradouro: end.endereco_logradouro, numero: end.endereco_numero,
-        complemento: end.endereco_complemento, bairro: end.endereco_bairro,
-        cidade: end.endereco_cidade, uf: end.endereco_uf, cep: end.endereco_cep,
-      })
-    : null;
 
   const camposConferir = [];
   if (!cpf) camposConferir.push('cpf');
@@ -98,9 +140,12 @@ async function processarPastaCliente(pasta) {
   const dadosJson = JSON.stringify({
     origem: 'cadastro_automatico_drive',
     conferir: camposConferir,
+    tem_contrato: !!doContrato,
     processado_em: new Date().toISOString(),
   });
 
+  let clienteId;
+  let status;
   if (existente) {
     await db.query(
       `UPDATE clientes SET
@@ -115,36 +160,47 @@ async function processarPastaCliente(pasta) {
        WHERE id = ?`,
       [nome, cpf || '', rnmNum || '', nacionalidade || '', endereco || '', dataNasc, pasta.id, driveUrl, dadosJson, existente.id]
     );
-    return { pasta: pasta.name, pasta_id: pasta.id, status: 'atualizado', cliente_id: existente.id, conferir: camposConferir };
+    clienteId = existente.id;
+    status = 'atualizado';
+  } else {
+    const [result] = await db.query(
+      `INSERT INTO clientes
+        (nome, cpf, rnm, pais, endereco, data_nascimento, servico, status,
+         responsavel, data_cadastro, drive_folder_id, drive_folder_url, dados_json)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [
+        nome, cpf || null, rnmNum || null, nacionalidade || null, endereco || null, dataNasc || null,
+        'Naturalização Brasileira', 'Pendente Documentação', 'Renato Caires',
+        new Date().toLocaleDateString('pt-BR'), pasta.id, driveUrl, dadosJson,
+      ]
+    );
+    clienteId = result.insertId;
+    status = 'criado';
   }
 
-  const [result] = await db.query(
-    `INSERT INTO clientes
-      (nome, cpf, rnm, pais, endereco, data_nascimento, servico, status,
-       responsavel, data_cadastro, drive_folder_id, drive_folder_url, dados_json)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [
-      nome, cpf || null, rnmNum || null, nacionalidade || null, endereco || null, dataNasc || null,
-      'Naturalização Brasileira', 'Pendente Documentação', 'Renato Caires',
-      new Date().toLocaleDateString('pt-BR'), pasta.id, driveUrl, dadosJson,
-    ]
-  );
-  return { pasta: pasta.name, pasta_id: pasta.id, status: 'criado', cliente_id: result.insertId, conferir: camposConferir };
+  const contrato = doContrato ? await aplicarContratoNoCliente(clienteId, doContrato.dados) : { valor_aplicado: false, parcelas_criadas: 0 };
+
+  return { pasta: pasta.name, pasta_id: pasta.id, status, cliente_id: clienteId, conferir: camposConferir, ...contrato };
 }
 
-// Varre NOVOS_CLIENTES_FOLDER_ID e processa só as pastas que ainda não têm
-// nenhum cliente com esse drive_folder_id (evita reprocessar e duplicar).
+// Varre NOVOS_CLIENTES_FOLDER_ID. Reprocessa toda pasta nova, e também toda
+// pasta cujo cliente já existe mas ainda não tem valor preenchido (ainda
+// esperando o contrato aparecer) — só pula a pasta quando o cliente ligado a
+// ela já está com valor > 0.
 async function escanearNovosClientes() {
   if (!googleDrive.ativo()) {
     return { ok: false, erro: 'Google Drive não configurado (GOOGLE_SERVICE_ACCOUNT_JSON ausente)' };
   }
   const pastas = await googleDrive.listarSubpastas(NOVOS_CLIENTES_FOLDER_ID);
-  const [jaTem] = await db.query('SELECT drive_folder_id FROM clientes WHERE drive_folder_id IS NOT NULL');
-  const idsExistentes = new Set(jaTem.map(r => r.drive_folder_id));
+  const [clientesComPasta] = await db.query(
+    'SELECT drive_folder_id, valor FROM clientes WHERE drive_folder_id IS NOT NULL'
+  );
+  const porPasta = new Map(clientesComPasta.map(c => [c.drive_folder_id, c]));
 
   const resultados = [];
   for (const pasta of pastas) {
-    if (idsExistentes.has(pasta.id)) continue;
+    const clienteLigado = porPasta.get(pasta.id);
+    if (clienteLigado && parseFloat(clienteLigado.valor) > 0) continue; // já completo, nada a fazer
     try {
       resultados.push(await processarPastaCliente(pasta));
     } catch (e) {
@@ -152,12 +208,14 @@ async function escanearNovosClientes() {
       resultados.push({ pasta: pasta.name, pasta_id: pasta.id, status: 'erro', erro: e.message });
     }
   }
-  return { ok: true, total_pastas_na_origem: pastas.length, pastas_novas_analisadas: resultados.length, resultados };
+  return { ok: true, total_pastas_na_origem: pastas.length, pastas_reavaliadas: resultados.length, resultados };
 }
 
 module.exports = {
   escanearNovosClientes,
   processarPastaCliente,
+  decidirDadosPrincipais,
+  aplicarContratoNoCliente,
   NOVOS_CLIENTES_FOLDER_ID,
   CLIENTES_NATURALIZACAO_FOLDER_ID,
 };
