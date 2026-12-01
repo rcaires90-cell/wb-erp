@@ -102,6 +102,17 @@ async function extrairDadosDocumento(paginas) {
       break;
     } catch (e) {
       tentativa++;
+      // Limite "por dia" (TPD) não se resolve esperando alguns segundos —
+      // só reseta depois de um dia inteiro. Tentar de novo nesse caso só
+      // trava a chamada até estourar o timeout do proxy, sem nenhuma chance
+      // real de dar certo (achado em produção em 2026-12-01, processando o
+      // cadastro automático do Drive em lote — ver docs/CADASTRO-
+      // AUTOMATICO-DRIVE.md). Falha rápido nesse caso específico.
+      const mensagem = [e.message, e.error?.message, e.error?.error?.message].filter(Boolean).join(' | ');
+      const limiteDiario = /per day|tokens per day|\bTPD\b/i.test(mensagem);
+      if (e.status === 429 && limiteDiario) {
+        throw e;
+      }
       if ((e.status === 413 || e.status === 429) && tentativa < 3) {
         const retryAfterHeader = typeof e.headers?.get === 'function' ? e.headers.get('retry-after') : e.headers?.['retry-after'];
         const retryAfterSeg = Number(retryAfterHeader);
