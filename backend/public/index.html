@@ -1170,6 +1170,7 @@ function servicoBadge(s) {
   if (s.includes('CPLP'))        return '<span class="badge badge-green">🇧🇷 Res. CPLP</span>';
   if (s.includes('Reagrupamento')) return '<span class="badge badge-green">🇧🇷 Reagrupamento</span>';
   if (s.includes('E.U.A') || s.includes('EUA') || s.includes('Turismo')) return '<span class="badge badge-blue">🇺🇸 Visto EUA</span>';
+  if (s.includes('Certificado de Língua') || s.includes('Proficiência')) return '<span class="badge badge-green">🇧🇷 Certificado Língua</span>';
   return `<span class="badge badge-gray">${s}</span>`;
 }
 
@@ -2516,21 +2517,30 @@ const FASES_VISTO_EUA = [
   { id:'visto_emitido',        label:'Visto Emitido',             icon:'✈️', desc:'Aprovação e emissão do visto americano' },
 ];
 
+const FASES_CERTIFICADO_LINGUA = [
+  { id:'documentacao',         label:'Documentação',        icon:'📋', desc:'Coleta dos documentos necessários' },
+  { id:'prova_agendada',       label:'Prova Agendada',      icon:'📅', desc:'Agendamento da prova de proficiência' },
+  { id:'prova_realizada',      label:'Prova Realizada',     icon:'✅', desc:'Prova de proficiência realizada' },
+  { id:'certificado_emitido',  label:'Certificado Emitido', icon:'🇧🇷', desc:'Certificado de Língua Portuguesa emitido' },
+];
+
 function getFases(servico) {
   const s = servico || '';
   if (s.includes('CPLP') || s.includes('Reagrupamento')) return FASES_RESIDENCIA;
   if (s.includes('E.U.A') || s.includes('EUA') || s.includes('Turismo')) return FASES_VISTO_EUA;
+  if (s.includes('Certificado de Língua') || s.includes('Proficiência')) return FASES_CERTIFICADO_LINGUA;
   return FASES_NATURALIZACAO;
 }
 
-// Agrupa o serviço em uma das 3 categorias grandes (usado nas abas da tela de Clientes)
+// Agrupa o serviço em uma das categorias grandes (usado nas abas da tela de Clientes)
 function getGrupoServico(servico) {
   const s = servico || '';
   if (s.includes('CPLP') || s.includes('Reagrupamento')) return 'residencia';
   if (s.includes('E.U.A') || s.includes('EUA') || s.includes('Turismo')) return 'visto_eua';
+  if (s.includes('Certificado de Língua') || s.includes('Proficiência')) return 'certificado_lingua';
   return 'naturalizacao';
 }
-const GRUPO_LABELS = { naturalizacao: 'Naturalização', residencia: 'RNM (Familiar)', visto_eua: 'Vistos' };
+const GRUPO_LABELS = { naturalizacao: 'Naturalização', residencia: 'RNM (Familiar)', visto_eua: 'Vistos', certificado_lingua: 'Certificado Língua' };
 
 const DOCS_NATURALIZACAO_OBR = [
   { id:'doc_rnm',              label:'RNM / RNE',                            icon:'🪪' },
@@ -2575,6 +2585,7 @@ const SERVICOS = [
   'Renovação de Autorização de Residência',
   'Agendamento de Autorização de Residência',
   'Visto Americano de Turismo',
+  'Certificado de Língua Portuguesa',
 ];
 
 // Custos de cliente — separado do parcelamento do contrato (pedido do
@@ -3286,6 +3297,7 @@ function renderClientes() {
     { id: 'naturalizacao', label: 'Naturalização' },
     { id: 'residencia', label: 'RNM (Familiar)' },
     { id: 'visto_eua', label: 'Vistos' },
+    { id: 'certificado_lingua', label: 'Certificado Língua' },
   ];
   return `
     <div style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap;align-items:center">

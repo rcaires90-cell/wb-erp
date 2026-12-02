@@ -23,8 +23,8 @@ const ITENS_PADRAO = [
   '',
 ].map(documento => ({ documento, ok: false, observacao: '', data: '' }));
 
-// Lista padrão pra clientes que fazem SÓ o Curso de Proficiência em Língua
-// Portuguesa (serviço avulso, sem Naturalização junto).
+// Lista padrão pra clientes do serviço "Certificado de Língua Portuguesa"
+// (serviço avulso, sem Naturalização junto).
 const ITENS_PADRAO_CURSO = [
   'RNM',
   'CPF',
@@ -35,7 +35,7 @@ const ITENS_PADRAO_CURSO = [
 // Mesma regra do resto do app: sem serviço definido conta como Naturalização.
 function itensPadraoDoServico(servico) {
   const s = String(servico || '');
-  if (s.includes('Proficiência') || s.includes('Proficiencia')) return ITENS_PADRAO_CURSO;
+  if (s.includes('Certificado de Língua') || s.includes('Proficiência') || s.includes('Proficiencia')) return ITENS_PADRAO_CURSO;
   return !servico || s.includes('Naturaliz') ? ITENS_PADRAO : [];
 }
 
