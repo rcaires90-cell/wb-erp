@@ -4617,7 +4617,7 @@ async function carregarControleDocumentos(clienteId) {
 }
 
 function linhaItemControle(it) {
-  return `<tr>
+  return `<tr data-agendamento-id="${it.agendamento_id||''}">
     <td style="padding:6px 8px;border-bottom:1px solid var(--border)">
       <input class="ctrl-doc" value="${htmlEsc(it.documento||'')}" placeholder="Nome do documento"
         style="width:100%;background:transparent;border:none;color:var(--text);font-size:0.8rem;outline:none;font-family:inherit">
@@ -4727,6 +4727,7 @@ function coletarDadosControle(clienteId) {
     ok: tr.querySelector('.ctrl-ok').checked,
     data: tr.querySelector('.ctrl-data').value,
     observacao: tr.querySelector('.ctrl-obs').value.trim(),
+    agendamento_id: tr.dataset.agendamentoId ? parseInt(tr.dataset.agendamentoId) : null,
   }));
   return {
     processo_n: document.getElementById(`ctrl-processo-${clienteId}`).value.trim(),
@@ -4742,7 +4743,11 @@ function coletarDadosControle(clienteId) {
 async function salvarControleDocumentos(clienteId) {
   try {
     const payload = coletarDadosControle(clienteId);
-    await apiFetch(`/controle-documentos/${clienteId}`, { method:'PATCH', body: JSON.stringify(payload) });
+    const r = await apiFetch(`/controle-documentos/${clienteId}`, { method:'PATCH', body: JSON.stringify(payload) });
+    if (Array.isArray(r.itens)) {
+      const tbody = document.getElementById(`ctrl-itens-${clienteId}`);
+      [...tbody.querySelectorAll('tr')].forEach((tr, i) => { tr.dataset.agendamentoId = r.itens[i]?.agendamento_id || ''; });
+    }
     showToast('💾 Controle de documentos salvo!', 'success');
   } catch(e) { showToast('Erro ao salvar controle', 'error'); }
 }
@@ -4750,7 +4755,11 @@ async function salvarControleDocumentos(clienteId) {
 async function imprimirControleDocumentos(clienteId) {
   try {
     const payload = coletarDadosControle(clienteId);
-    await apiFetch(`/controle-documentos/${clienteId}`, { method:'PATCH', body: JSON.stringify(payload) });
+    const r = await apiFetch(`/controle-documentos/${clienteId}`, { method:'PATCH', body: JSON.stringify(payload) });
+    if (Array.isArray(r.itens)) {
+      const tbody = document.getElementById(`ctrl-itens-${clienteId}`);
+      [...tbody.querySelectorAll('tr')].forEach((tr, i) => { tr.dataset.agendamentoId = r.itens[i]?.agendamento_id || ''; });
+    }
     showToast('🖨️ Gerando PDF...', 'info');
     const r = await apiFetch(`/controle-documentos/${clienteId}/pdf`, { method:'POST', body: JSON.stringify(payload) }, 30000);
     const c = clientes.find(x => x.id === clienteId);

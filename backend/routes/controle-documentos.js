@@ -2,6 +2,7 @@ const router = require('express').Router();
 const db     = require('../db');
 const auth   = require('../middleware/auth');
 const { htmlParaPdfBase64 } = require('../lib/pdf');
+const agenda = require('../lib/agendaServico');
 
 // Lista padrão definida pela equipe pra Naturalização; as 2 linhas em branco são
 // pra documentos avulsos. Outros serviços (RNM, Visto...) começam sem documento.
@@ -28,15 +29,59 @@ const ITENS_PADRAO = [
 const ITENS_PADRAO_CURSO = [
   'RNM',
   'CPF',
-  'Certificado de Língua Portuguesa (ORIGINAL)',
-  'Declaração de Prova Presencial (ORIGINAL)',
+  'Comprovante de Endereço',
 ].map(documento => ({ documento, ok: false, observacao: '', data: '' }));
+
+// Lista padrão pra clientes de RNM / Autorização de Residência. O item
+// "Agendamento" fica ligado de verdade à Agenda do sistema (ver
+// sincronizarAgendamentoDoItem) — quando a data é preenchida aqui, cria/
+// atualiza um compromisso em `agendamentos` (e no Google Agenda, se ativo).
+const ITENS_PADRAO_RNM = [
+  'RNM (informar se está vencido ou não)',
+  'CPF',
+  'Comprovante de Endereço',
+  'Certidões Criminais Estaduais e Federais (de todos os Estados em que morou)',
+  'Antecedente Criminal do País de Origem (Apostilado ou Legalizado)',
+  'Certidão de Nascimento',
+  'Requerimento de Renovação ou do Novo RNM (preencher o número na Observação)',
+  'Agendamento (quando tiver)',
+  'Taxas Governamentais',
+].map(documento => ({ documento, ok: false, observacao: '', data: '', agendamento_id: null }));
 
 // Mesma regra do resto do app: sem serviço definido conta como Naturalização.
 function itensPadraoDoServico(servico) {
   const s = String(servico || '');
   if (s.includes('Certificado de Língua') || s.includes('Proficiência') || s.includes('Proficiencia')) return ITENS_PADRAO_CURSO;
+  if (s.includes('Autorização de Residência')) return ITENS_PADRAO_RNM;
   return !servico || s.includes('Naturaliz') ? ITENS_PADRAO : [];
+}
+
+// Item "Agendamento" do checklist: a data preenchida nele vira um compromisso
+// de verdade em `agendamentos` (aparece na Agenda do sistema e no Google
+// Agenda), em vez de ficar só anotada no Controle de Documentos. Cancela o
+// compromisso automaticamente se a data for apagada do item.
+async function sincronizarAgendamentoDoItem(clienteId, item) {
+  if (!/agendamento/i.test(item.documento || '')) return item;
+  if (item.data) {
+    if (item.agendamento_id) {
+      await db.query('UPDATE agendamentos SET data = ? WHERE id = ?', [item.data, item.agendamento_id]);
+      agenda.sincronizarGoogle(db, item.agendamento_id);
+    } else {
+      const [[cli]] = await db.query('SELECT nome FROM clientes WHERE id = ?', [clienteId]);
+      const [r] = await db.query(
+        `INSERT INTO agendamentos (cliente_id, cliente_nome, data, hora, tipo, obs, status, token, origem)
+         VALUES (?,?,?,NULL,?,?,'confirmado',?,'Equipe')`,
+        [clienteId, cli?.nome || null, item.data, item.documento, 'Via Controle de Documentos', agenda.novoToken()]
+      );
+      item.agendamento_id = r.insertId;
+      agenda.sincronizarGoogle(db, r.insertId);
+    }
+  } else if (item.agendamento_id) {
+    await db.query("UPDATE agendamentos SET status = 'cancelado', cancelado_em = NOW() WHERE id = ?", [item.agendamento_id]);
+    agenda.sincronizarGoogle(db, item.agendamento_id);
+    item.agendamento_id = null;
+  }
+  return item;
 }
 
 function esc(s) {
@@ -156,8 +201,11 @@ router.patch('/:clienteId', async (req, res) => {
     const cid = parseInt(req.params.clienteId);
     if (isNaN(cid)) return res.status(400).json({ erro: 'clienteId inválido' });
 
-    const { processo_n, protocolo, data_controle, itens, situacao_atual, pendencias, proximo_passo } = req.body;
-    const itensJson = JSON.stringify(Array.isArray(itens) ? itens : []);
+    const { processo_n, protocolo, data_controle, situacao_atual, pendencias, proximo_passo } = req.body;
+    const itensRecebidos = Array.isArray(req.body.itens) ? req.body.itens : [];
+    const itensFinal = [];
+    for (const it of itensRecebidos) itensFinal.push(await sincronizarAgendamentoDoItem(cid, it));
+    const itensJson = JSON.stringify(itensFinal);
 
     await db.query(
       `INSERT INTO controle_documentos
@@ -170,7 +218,7 @@ router.patch('/:clienteId', async (req, res) => {
       [cid, processo_n || null, protocolo || null, data_controle || null, itensJson,
        situacao_atual || null, pendencias || null, proximo_passo || null]
     );
-    res.json({ ok: true });
+    res.json({ ok: true, itens: itensFinal });
   } catch (e) {
     res.status(500).json({ erro: e.message });
   }
@@ -202,3 +250,5 @@ router.post('/:clienteId/pdf', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.itensPadraoDoServico = itensPadraoDoServico;
+module.exports.sincronizarAgendamentoDoItem = sincronizarAgendamentoDoItem;
