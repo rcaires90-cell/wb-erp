@@ -6,26 +6,37 @@ const { htmlParaPdfBase64 } = require('../lib/pdf');
 // Lista padrão definida pela equipe pra Naturalização; as 2 linhas em branco são
 // pra documentos avulsos. Outros serviços (RNM, Visto...) começam sem documento.
 const ITENS_PADRAO = [
-  'E-mail com a informação do agendamento (Impresso)',
-  'Declaração de adaptação de nome',
-  'RNM ORIGINAL',
-  'Comprovante de situação cadastral',
-  'Certidão Criminal Estadual de todos Estados em que morou',
-  'Certidão Criminal Federal de todos Estados em que morou',
-  'Atestado Criminal legalizado',
-  'Tradução ORIGINAL do Atestado Criminal',
-  'Carteira de trabalho / Extrato CNIS',
-  'Comprovante de endereço atualizado',
-  'Passaporte ( Todos que tiver )',
-  'Certificado de língua portuguesa (ORIGINAL)',
-  'Declaração de aula presencial (ORIGINAL)',
+  'RNM',
+  'CPF',
+  'Comprovante de Endereço / Declaração de Residência',
+  'Antecedente Criminal do País de Origem (Apostilado ou Legalizado)',
+  'Comprovante dos Últimos 4 Anos (Comprovantes de Residência, CNIS e outros)',
+  'Senha do Gov',
+  'Certificado de Língua Portuguesa',
+  'Declaração de Prova Presencial',
+  'Passaporte',
+  'Certidão de Nascimento do Filho (documento complementar, se aplicável)',
+  'Certidão de Casamento Brasileiro (documento complementar, se aplicável)',
+  'CNPJ (documento complementar, se aplicável)',
+  'CNH (documento complementar, se aplicável)',
   '',
   '',
-].map(documento => ({ documento, ok: false, observacao: '' }));
+].map(documento => ({ documento, ok: false, observacao: '', data: '' }));
+
+// Lista padrão pra clientes que fazem SÓ o Curso de Proficiência em Língua
+// Portuguesa (serviço avulso, sem Naturalização junto).
+const ITENS_PADRAO_CURSO = [
+  'RNM',
+  'CPF',
+  'Certificado de Língua Portuguesa (ORIGINAL)',
+  'Declaração de Prova Presencial (ORIGINAL)',
+].map(documento => ({ documento, ok: false, observacao: '', data: '' }));
 
 // Mesma regra do resto do app: sem serviço definido conta como Naturalização.
 function itensPadraoDoServico(servico) {
-  return !servico || String(servico).includes('Naturaliz') ? ITENS_PADRAO : [];
+  const s = String(servico || '');
+  if (s.includes('Proficiência') || s.includes('Proficiencia')) return ITENS_PADRAO_CURSO;
+  return !servico || s.includes('Naturaliz') ? ITENS_PADRAO : [];
 }
 
 function esc(s) {
@@ -43,6 +54,7 @@ function montarHtmlControle(nomeCliente, d) {
     <tr>
       <td style="padding:6px 8px;border:1px solid #ccc">${esc(it.documento)}</td>
       <td style="padding:6px 8px;border:1px solid #ccc;text-align:center;font-size:14px">${it.ok ? '☑' : '☐'}</td>
+      <td style="padding:6px 8px;border:1px solid #ccc;text-align:center">${fmtDataBR(it.data)}</td>
       <td style="padding:6px 8px;border:1px solid #ccc">${esc(it.observacao)}</td>
     </tr>`).join('');
 
@@ -64,7 +76,7 @@ function montarHtmlControle(nomeCliente, d) {
       Data: ${fmtDataBR(d.data_controle) || '____/____/______'}
     </div>
     <table>
-      <tr><th style="width:58%">DOCUMENTO</th><th style="width:10%">OK</th><th>OBSERVAÇÃO</th></tr>
+      <tr><th style="width:48%">DOCUMENTO</th><th style="width:8%">OK</th><th style="width:14%">DATA</th><th>OBSERVAÇÃO</th></tr>
       ${linhasItens}
     </table>
     <div class="campo">

@@ -4614,6 +4614,10 @@ function linhaItemControle(it) {
       <input type="checkbox" class="ctrl-ok" ${it.ok?'checked':''} style="width:16px;height:16px;accent-color:var(--green);cursor:pointer">
     </td>
     <td style="padding:6px 8px;border-bottom:1px solid var(--border)">
+      <input type="date" class="ctrl-data" value="${it.data||''}"
+        style="width:100%;background:transparent;border:none;color:var(--text2);font-size:0.75rem;outline:none;font-family:inherit">
+    </td>
+    <td style="padding:6px 8px;border-bottom:1px solid var(--border)">
       <input class="ctrl-obs" value="${htmlEsc(it.observacao||'')}" placeholder="—"
         style="width:100%;background:transparent;border:none;color:var(--text2);font-size:0.8rem;outline:none;font-family:inherit">
     </td>
@@ -4660,6 +4664,7 @@ function renderControleDocumentos(clienteId, d) {
       <thead><tr>
         <th style="text-align:left;padding:6px 8px;font-size:0.65rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text3);border-bottom:1px solid var(--border)">Documento</th>
         <th style="text-align:center;padding:6px 8px;font-size:0.65rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text3);border-bottom:1px solid var(--border);width:50px">OK</th>
+        <th style="text-align:left;padding:6px 8px;font-size:0.65rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text3);border-bottom:1px solid var(--border);width:110px">Data</th>
         <th style="text-align:left;padding:6px 8px;font-size:0.65rem;letter-spacing:0.08em;text-transform:uppercase;color:var(--text3);border-bottom:1px solid var(--border)">Observação</th>
         <th style="border-bottom:1px solid var(--border);width:30px"></th>
       </tr></thead>
@@ -4691,7 +4696,7 @@ function renderControleDocumentos(clienteId, d) {
 function adicionarItemControle(clienteId) {
   const tbody = document.getElementById(`ctrl-itens-${clienteId}`);
   if (!tbody) return;
-  tbody.insertAdjacentHTML('beforeend', linhaItemControle({documento:'',ok:false,observacao:''}));
+  tbody.insertAdjacentHTML('beforeend', linhaItemControle({documento:'',ok:false,data:'',observacao:''}));
 }
 
 async function restaurarListaPadraoControle(clienteId) {
@@ -4708,6 +4713,7 @@ function coletarDadosControle(clienteId) {
   const itens = [...tbody.querySelectorAll('tr')].map(tr => ({
     documento: tr.querySelector('.ctrl-doc').value.trim(),
     ok: tr.querySelector('.ctrl-ok').checked,
+    data: tr.querySelector('.ctrl-data').value,
     observacao: tr.querySelector('.ctrl-obs').value.trim(),
   }));
   return {
