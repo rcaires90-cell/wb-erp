@@ -4755,10 +4755,10 @@ async function salvarControleDocumentos(clienteId) {
 async function imprimirControleDocumentos(clienteId) {
   try {
     const payload = coletarDadosControle(clienteId);
-    const r = await apiFetch(`/controle-documentos/${clienteId}`, { method:'PATCH', body: JSON.stringify(payload) });
-    if (Array.isArray(r.itens)) {
+    const salvo = await apiFetch(`/controle-documentos/${clienteId}`, { method:'PATCH', body: JSON.stringify(payload) });
+    if (Array.isArray(salvo.itens)) {
       const tbody = document.getElementById(`ctrl-itens-${clienteId}`);
-      [...tbody.querySelectorAll('tr')].forEach((tr, i) => { tr.dataset.agendamentoId = r.itens[i]?.agendamento_id || ''; });
+      [...tbody.querySelectorAll('tr')].forEach((tr, i) => { tr.dataset.agendamentoId = salvo.itens[i]?.agendamento_id || ''; });
     }
     showToast('🖨️ Gerando PDF...', 'info');
     const r = await apiFetch(`/controle-documentos/${clienteId}/pdf`, { method:'POST', body: JSON.stringify(payload) }, 30000);
