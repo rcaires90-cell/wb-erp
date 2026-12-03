@@ -577,6 +577,8 @@ async function carregarConfigAutomacoes() {
     ]);
     const diasEl = document.getElementById('cfg-dias-parado');
     if (diasEl) diasEl.value = config?.dias_cliente_parado || 50;
+    const cristianeEl = document.getElementById('cfg-email-cristiane');
+    if (cristianeEl) cristianeEl.value = config?.email_cristiane || '';
     preencherConfigAgenda(config || {});
     carregarStatusGoogle();
 
@@ -666,6 +668,14 @@ async function salvarConfigAgenda() {
     }
     showToast('✅ Horários da agenda salvos!', 'success');
   } catch(e) { showToast('Erro ao salvar: '+e.message, 'error'); }
+}
+
+async function salvarEmailCristiane() {
+  const valor = document.getElementById('cfg-email-cristiane')?.value?.trim();
+  try {
+    await apiFetch('/config', { method:'PUT', body: JSON.stringify({ chave:'email_cristiane', valor }) });
+    showToast('✅ Salvo!', 'success');
+  } catch(e) { showToast('Erro ao salvar', 'error'); }
 }
 
 async function salvarDiasClienteParado() {
@@ -966,6 +976,15 @@ function renderConfiguracoes() {
         <div class="panel-body">
           <div style="display:flex;flex-direction:column;gap:14px">
             <div style="font-size:0.82rem;color:var(--text2)">Dispare manualmente quando quiser enviar os lembretes por e-mail aos clientes.</div>
+
+            <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:14px">
+              <div style="font-weight:700;font-size:0.82rem;margin-bottom:4px">👩‍💼 E-mail da Cristiane</div>
+              <div style="font-size:0.78rem;color:var(--text3);margin-bottom:10px">Todo lembrete criado na aba "Notas & Lembretes" de um cliente manda e-mail pra equipe automaticamente; preenchendo aqui, manda pra Cristiane também.</div>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input id="cfg-email-cristiane" type="email" class="form-input" placeholder="email@exemplo.com" style="max-width:280px">
+                <button class="btn btn-outline btn-sm" onclick="salvarEmailCristiane()">Salvar</button>
+              </div>
+            </div>
 
             <div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:14px">
               <div style="font-weight:700;font-size:0.82rem;margin-bottom:4px">📅 Lembretes de Agenda</div>
@@ -3588,7 +3607,7 @@ async function openCliente(id) {
       <button class="modal-tab" onclick="switchModalTab(this,'tab-controle');carregarControleDocumentos(${c.id})">🗂️ Controle</button>
       <button class="modal-tab" onclick="switchModalTab(this,'tab-financeiro');carregarCustosCliente(${c.id})">💳 Financeiro</button>
       <button class="modal-tab" onclick="switchModalTab(this,'tab-dados')">👤 Dados</button>
-      <button class="modal-tab" onclick="switchModalTab(this,'tab-notas');carregarNotas(${c.id})">📝 Notas</button>
+      <button class="modal-tab" onclick="switchModalTab(this,'tab-notas');carregarNotas(${c.id});carregarLembretes(${c.id})">📝 Notas & Lembretes</button>
       <button class="modal-tab" onclick="switchModalTab(this,'tab-comunicacoes');carregarComunicacoes(${c.id})">📞 Contatos</button>
       <button class="modal-tab" onclick="switchModalTab(this,'tab-pedidos');carregarPedidosCliente(${c.id})">📨 Pedidos<span id="pedidos-badge-${c.id}"></span></button>
       <button class="modal-tab" onclick="switchModalTab(this,'tab-doc-gerados');carregarDocumentosGerados(${c.id})">📄 Contrato</button>
@@ -3936,16 +3955,34 @@ async function openCliente(id) {
       </div>
     </div>
 
-    <!-- ABA: NOTAS INTERNAS -->
+    <!-- ABA: NOTAS & LEMBRETES -->
     <div id="tab-notas" class="modal-tab-pane" style="display:none;padding:18px 22px">
+      <div style="font-size:0.72rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--text3);margin-bottom:10px">📝 Negociação / Notas</div>
       <div style="display:flex;gap:8px;margin-bottom:14px">
-        <input id="nota-texto" placeholder="Escreva uma nota interna (telefonema, combinado, observação...)"
+        <input id="nota-texto" placeholder="Escreva ou dite uma nota (telefonema, combinado, observação...)"
           style="flex:1;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:0.83rem;outline:none;font-family:inherit"
           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();adicionarNota(${c.id})}">
+        ${_btnDitado('nota-texto')}
         <button class="btn btn-gold btn-sm" onclick="adicionarNota(${c.id})">+ Adicionar</button>
       </div>
-      <div id="notas-lista-${c.id}">
+      <div id="notas-lista-${c.id}" style="margin-bottom:26px">
         <div class="empty" style="padding:20px"><div class="icon">📝</div><h3>Carregando...</h3></div>
+      </div>
+
+      <div style="border-top:1px solid var(--border);padding-top:18px">
+        <div style="font-size:0.72rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--text3);margin-bottom:4px">⏰ Lembretes</div>
+        <div style="font-size:0.74rem;color:var(--text3);margin-bottom:10px">Ao chegar a data/hora, manda e-mail pra equipe automaticamente (e pra Cristiane, se o e-mail dela estiver configurado).</div>
+        <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap">
+          <input id="lembrete-texto" placeholder="O que lembrar? (dite ou escreva)"
+            style="flex:1;min-width:180px;background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:0.83rem;outline:none;font-family:inherit">
+          ${_btnDitado('lembrete-texto')}
+          <input id="lembrete-data-hora" type="datetime-local"
+            style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:9px 12px;color:var(--text);font-size:0.8rem;outline:none;font-family:inherit">
+          <button class="btn btn-gold btn-sm" onclick="adicionarLembrete(${c.id})">+ Adicionar</button>
+        </div>
+        <div id="lembretes-lista-${c.id}">
+          <div class="empty" style="padding:20px"><div class="icon">⏰</div><h3>Carregando...</h3></div>
+        </div>
       </div>
     </div>
 
@@ -4048,7 +4085,7 @@ async function openCliente(id) {
       });
       pane.style.display = 'block';
       _activeTab = _tabToRestore;
-      if (_tabToRestore === 'tab-notas') carregarNotas(id);
+      if (_tabToRestore === 'tab-notas') { carregarNotas(id); carregarLembretes(id); }
       else if (_tabToRestore === 'tab-comunicacoes') carregarComunicacoes(id);
       else if (_tabToRestore === 'tab-financeiro') carregarCustosCliente(id);
       else if (_tabToRestore === 'tab-controle') carregarControleDocumentos(id);
@@ -4455,6 +4492,37 @@ async function excluirCusto(custoId, clienteId) {
   } catch(e) { showToast('Erro: ' + e.message, 'error'); }
 }
 
+// ── DITADO POR VOZ (Web Speech API) ───────────────────────────────────────
+// Só funciona em navegadores baseados em Chromium (Chrome/Edge); nos demais
+// o botão avisa que não é suportado em vez de falhar calado.
+function alternarDitado(inputId, btnEl) {
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Rec) { showToast('Ditado por voz não é suportado neste navegador (use Chrome ou Edge)', 'warning'); return; }
+  if (btnEl._reconhecimento) { btnEl._reconhecimento.stop(); return; }
+
+  const input = document.getElementById(inputId);
+  const base = input.value ? input.value.replace(/\s+$/, '') + ' ' : '';
+  const rec = new Rec();
+  rec.lang = 'pt-BR';
+  rec.continuous = true;
+  rec.interimResults = true;
+  btnEl._reconhecimento = rec;
+  btnEl.textContent = '🔴';
+  btnEl.title = 'Clique para parar o ditado';
+  rec.onresult = (e) => {
+    let texto = '';
+    for (let i = 0; i < e.results.length; i++) texto += e.results[i][0].transcript;
+    input.value = base + texto;
+  };
+  rec.onerror = (e) => { if (e.error !== 'no-speech') showToast('Erro no ditado: ' + e.error, 'error'); };
+  rec.onend = () => { btnEl._reconhecimento = null; btnEl.textContent = '🎤'; btnEl.title = 'Ditar por voz'; };
+  rec.start();
+}
+function _btnDitado(inputId) {
+  return `<button type="button" onclick="alternarDitado('${inputId}',this)" title="Ditar por voz"
+    style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;width:38px;flex-shrink:0;cursor:pointer;font-size:1rem">🎤</button>`;
+}
+
 // ── NOTAS INTERNAS ────────────────────────────────────────────────────────────
 async function carregarNotas(clienteId) {
   const el = document.getElementById(`notas-lista-${clienteId}`);
@@ -4482,9 +4550,9 @@ async function adicionarNota(clienteId) {
   const inp = document.getElementById('nota-texto');
   const texto = inp?.value?.trim();
   if (!texto) return;
-  await apiFetch(`/financeiro/notas/${clienteId}`, {
+  await apiFetch(`/financeiro/notas`, {
     method: 'POST',
-    body: JSON.stringify({ texto })
+    body: JSON.stringify({ cliente_id: clienteId, texto })
   });
   inp.value = '';
   await carregarNotas(clienteId);
@@ -4495,6 +4563,72 @@ async function deletarNota(notaId, clienteId) {
     await apiFetch(`/financeiro/notas/${notaId}`, { method: 'DELETE' });
     await carregarNotas(clienteId);
   } catch(e) { showToast('Erro ao excluir nota','error'); }
+}
+
+// ── LEMBRETES ──────────────────────────────────────────────────────────────
+// Ao chegar a data/hora, o cron do servidor manda e-mail pra equipe sempre
+// (e pra Cristiane também, quando o e-mail dela estiver configurado).
+async function carregarLembretes(clienteId) {
+  const el = document.getElementById(`lembretes-lista-${clienteId}`);
+  if (!el) return;
+  let lista;
+  try { lista = await apiFetch(`/lembretes/${clienteId}`); } catch(e) {
+    el.innerHTML = `<div style="color:var(--red);font-size:0.8rem;padding:12px">Erro ao carregar lembretes.</div>`;
+    return;
+  }
+  if (!Array.isArray(lista) || !lista.length) {
+    el.innerHTML = `<div class="empty" style="padding:20px"><div class="icon">⏰</div><h3>Nenhum lembrete ainda</h3></div>`;
+    return;
+  }
+  const agora = Date.now();
+  el.innerHTML = lista.map(l => {
+    const venceu = !l.concluido && new Date(l.data_hora).getTime() <= agora;
+    return `
+    <div style="display:flex;gap:10px;padding:10px 12px;background:var(--bg3);border-radius:8px;margin-bottom:8px;border-left:3px solid ${l.concluido?'var(--text3)':venceu?'var(--red)':'var(--gold)'};${l.concluido?'opacity:0.55':''}">
+      <input type="checkbox" ${l.concluido?'checked':''} onchange="concluirLembrete(${l.id},${clienteId},this.checked)" style="width:16px;height:16px;accent-color:var(--green);cursor:pointer;margin-top:2px">
+      <div style="flex:1">
+        <div style="font-size:0.83rem;color:var(--text);line-height:1.5;${l.concluido?'text-decoration:line-through':''}">${htmlEsc(l.texto)}</div>
+        <div style="font-size:0.68rem;color:${venceu&&!l.concluido?'var(--red)':'var(--text3)'};margin-top:4px">
+          ${new Date(l.data_hora).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'})} · ${l.autor||'—'}
+          ${l.enviado ? ' · ✉️ e-mail enviado' : ''}
+        </div>
+      </div>
+      <button onclick="deletarLembrete(${l.id},${clienteId})"
+        style="background:none;border:none;color:var(--red);cursor:pointer;font-size:0.9rem;padding:0 4px;opacity:0.6;transition:opacity 0.15s"
+        onmouseover="this.style.opacity='1'" onmouseout="this.style.opacity='0.6'">×</button>
+    </div>`;
+  }).join('');
+}
+
+async function adicionarLembrete(clienteId) {
+  const inp = document.getElementById('lembrete-texto');
+  const dataEl = document.getElementById('lembrete-data-hora');
+  const texto = inp?.value?.trim();
+  if (!texto) return showToast('Escreva o lembrete', 'warning');
+  if (!dataEl?.value) return showToast('Escolha a data/hora do lembrete', 'warning');
+  try {
+    await apiFetch('/lembretes', {
+      method: 'POST',
+      body: JSON.stringify({ cliente_id: clienteId, texto, data_hora: dataEl.value.replace('T', ' ') + ':00' })
+    });
+    inp.value = ''; dataEl.value = '';
+    await carregarLembretes(clienteId);
+    showToast('⏰ Lembrete criado!', 'success');
+  } catch(e) { showToast('Erro ao criar lembrete', 'error'); }
+}
+
+async function concluirLembrete(lembreteId, clienteId, concluido) {
+  try {
+    await apiFetch(`/lembretes/${lembreteId}`, { method:'PATCH', body: JSON.stringify({ concluido }) });
+    await carregarLembretes(clienteId);
+  } catch(e) { showToast('Erro ao atualizar lembrete', 'error'); }
+}
+
+async function deletarLembrete(lembreteId, clienteId) {
+  try {
+    await apiFetch(`/lembretes/${lembreteId}`, { method: 'DELETE' });
+    await carregarLembretes(clienteId);
+  } catch(e) { showToast('Erro ao excluir lembrete', 'error'); }
 }
 
 // ── COMUNICAÇÕES / HISTÓRICO DE CONTATOS ─────────────────────────────────────

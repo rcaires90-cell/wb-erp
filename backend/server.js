@@ -311,6 +311,22 @@ async function runMigrations() {
       ultima_tentativa DATETIME,
       updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     )`,
+    // Lembretes da aba "Notas & Lembretes" — pedido do usuário em 2026-12-03:
+    // toda negociação/combinado com cliente precisa poder gerar um lembrete
+    // que manda e-mail pra equipe (sempre) e pra Cristiane (quando configurada).
+    `CREATE TABLE IF NOT EXISTS lembretes_cliente (
+      id          INT AUTO_INCREMENT PRIMARY KEY,
+      cliente_id  INT NOT NULL,
+      texto       TEXT NOT NULL,
+      data_hora   DATETIME NOT NULL,
+      concluido   TINYINT(1) DEFAULT 0,
+      enviado     TINYINT(1) DEFAULT 0,
+      enviado_em  DATETIME,
+      autor       VARCHAR(200),
+      created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_cliente (cliente_id),
+      INDEX idx_data_hora (data_hora)
+    )`,
     `CREATE TABLE IF NOT EXISTS custos_cliente (
       id              INT AUTO_INCREMENT PRIMARY KEY,
       cliente_id      INT NOT NULL,
@@ -428,6 +444,7 @@ app.use('/api/auth',         require('./routes/auth'));
 app.use('/api/clientes',     require('./routes/clientes'));
 app.use('/api/parcelas',     require('./routes/parcelas'));
 app.use('/api/agendamentos', require('./routes/agendamentos'));
+app.use('/api/lembretes',    require('./routes/lembretes'));
 app.use('/api/pedidos',      require('./routes/pedidos'));
 app.use('/api/prints',       require('./routes/prints'));
 app.use('/api/dashboard',    require('./routes/dashboard'));
@@ -934,4 +951,14 @@ app.listen(PORT, async () => {
     backupSemanalCron().catch(e => console.error('[cron/backup]', e.message));
   }, { timezone: 'America/Sao_Paulo' });
   console.log('💾 Cron de backup agendado — domingo 09:00 Brasília');
+
+  // Cron a cada 15min — lembretes da aba "Notas & Lembretes" que chegaram na
+  // hora (manda e-mail pra equipe + Cristiane). Mais frequente que os crons
+  // diário/semanal porque lembrete pode ser marcado pra um horário específico.
+  cron.schedule('*/15 * * * *', () => {
+    require('./lib/lembretes').enviarLembretesPendentes()
+      .then(r => { if (r.enviados) console.log(`\n⏰ [cron/lembretes] ${r.enviados} lembrete(s) enviado(s)`); })
+      .catch(e => console.error('[cron/lembretes]', e.message));
+  }, { timezone: 'America/Sao_Paulo' });
+  console.log('⏰ Cron de lembretes agendado — a cada 15 minutos');
 });
