@@ -944,12 +944,8 @@ app.listen(PORT, async () => {
   console.log(`🌐 CORS     : all origins\n`);
   await runMigrations();
 
-  (async () => {
-    const r = require('./scripts/relatorio_duplicados');
-    try { await r.relatorioDuplicadosParcelas(); } catch (e) { console.error('[relatorio-duplicados]', e.message); }
-    try { await r.relatorioDuplicadosLancamentos(); } catch (e) { console.error('[relatorio-duplicados]', e.message); }
-    try { await r.relatorioDuplicadosClientes(); } catch (e) { console.error('[relatorio-duplicados]', e.message); }
-  })();
+  require('./scripts/remover_duplicados_lancamentos').removerDuplicadosLancamentos()
+    .catch(e => console.error('[remover-duplicados]', e.message));
 
   // Cron diário às 8h de Brasília (11h UTC) — agendamento + DOU
   cron.schedule('0 11 * * *', () => {
