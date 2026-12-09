@@ -327,6 +327,19 @@ async function runMigrations() {
       INDEX idx_cliente (cliente_id),
       INDEX idx_data_hora (data_hora)
     )`,
+    // Controla quais arquivos da pasta "Extratos Bancários" do Drive já
+    // foram lidos — pedido do usuário em 2026-12-09: ele solta os extratos
+    // dos 4 bancos (Infinity, Cora, Nubank, Mercado Pago) nessa pasta todo
+    // dia 15 e 30, e o sistema lê e lança em lancamentos_bancarios.
+    `CREATE TABLE IF NOT EXISTS extratos_bancarios_processados (
+      drive_file_id       VARCHAR(100) PRIMARY KEY,
+      nome_arquivo        VARCHAR(300),
+      banco_detectado     VARCHAR(50),
+      total_importado     INT DEFAULT 0,
+      duplicados_ignorados INT DEFAULT 0,
+      erro                VARCHAR(500),
+      processado_em       DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
     `CREATE TABLE IF NOT EXISTS custos_cliente (
       id              INT AUTO_INCREMENT PRIMARY KEY,
       cliente_id      INT NOT NULL,
