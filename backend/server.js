@@ -944,8 +944,8 @@ app.listen(PORT, async () => {
   console.log(`🌐 CORS     : all origins\n`);
   await runMigrations();
 
-  require('./scripts/remover_duplicados_lancamentos').removerDuplicadosLancamentos()
-    .catch(e => console.error('[remover-duplicados]', e.message));
+  require('./scripts/relatorio_parcelas_orfas').relatorioParcelasOrfas()
+    .catch(e => console.error('[parcelas-orfas]', e.message));
 
   // Cron diário às 8h de Brasília (11h UTC) — agendamento + DOU
   cron.schedule('0 11 * * *', () => {
