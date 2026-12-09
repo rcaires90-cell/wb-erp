@@ -944,6 +944,9 @@ app.listen(PORT, async () => {
   console.log(`🌐 CORS     : all origins\n`);
   await runMigrations();
 
+  require('./scripts/relatorio_duplicados').relatorioDuplicadosParcelas().catch(e => console.error('[relatorio-duplicados]', e.message));
+  require('./scripts/relatorio_duplicados').relatorioDuplicadosClientes().catch(e => console.error('[relatorio-duplicados]', e.message));
+
   // Cron diário às 8h de Brasília (11h UTC) — agendamento + DOU
   cron.schedule('0 11 * * *', () => {
     console.log('\n⏰ [cron] Rodando rotina diária — DOU + Agendamentos...');
